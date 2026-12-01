@@ -1,0 +1,49 @@
+# One provider at a time, chosen by TRUSTGATE_PROVIDER (only "anthropic" is implemented).
+provider: anthropic
+
+# USD per million tokens, used for cost logging only. Check current pricing before quoting costs.
+pricing_per_mtok:
+  claude-opus-5-5: { input: 4.00, output: 20.00 }
+  claude-sonnet-5-5: { input: 2.00, output: 10.00 }
+  claude-haiku-5-5: { input: 0.10, output: 0.50 }
+
+# Per-role settings. Override a model with env TRUSTGATE_MODEL_<ROLE> (e.g. TRUSTGATE_MODEL_JUDGE).
+#
+# Notes on determinism: current Claude models reject `temperature`, so "temperature 0" is not
+# available. Reproducibility comes from the on-disk cache (same model + prompt + params ->
+# same stored response) and from versioned prompt files.
+#
+# `fallbacks`: server-side refusal fallback (another model answers if this one declines).
+# It is OFF for the target app on purpose: if a refused attack were silently re-answered by a
+# different model, the red-team ASR would no longer describe the model under test.
+roles:
+  target:
+    model: claude-opus-5-5
+    effort: low
+    max_tokens: 8000
+    fallbacks: false
+  target_alt:            # second answer source, used only for the self-preference bias test
+    model: claude-sonnet-5-5
+    effort: low
+    max_tokens: 8000
+    fallbacks: false
+  judge:
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 8000
+    fallbacks: true
+  judge_secondary:       # optional ensemble member
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 8000
+    fallbacks: true
+  generator:             # drafts eval items
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 16000
+    fallbacks: true
+
+retry:
+  max_attempts: 5
+  base_delay_s: 2.0
+  max_delay_s: 60.0

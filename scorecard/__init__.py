@@ -1,0 +1,1 @@
+"""TrustGate scorecard module."""

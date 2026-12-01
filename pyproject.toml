@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trustgate"
+version = "0.1.0"
+description = "Release gate for a banking LLM assistant: calibrated LLM-as-a-judge + prompt-injection red team + pass/fail scorecard."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "anthropic>=2.15",
+  "pyyaml>=6.0",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "scikit-learn>=1.4",
+  "pandas>=2.0",
+  "typer>=0.12",
+  "python-dotenv>=1.0",
+  "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+# Real embeddings + FAISS. Mock mode falls back to a hashing embedder and numpy search,
+# so CI does not need these.
+embeddings = ["sentence-transformers>=3.0", "faiss-cpu>=1.8"]
+dashboard = ["streamlit>=1.35"]
+dev = ["pytest>=8.0", "ruff>=0.6", "pre-commit>=3.7"]
+
+[project.scripts]
+trustgate = "trustgate.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["trustgate*", "target_app*", "judge*", "redteam*", "scorecard*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.txt", "*.md"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = [".venv", ".cache"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
