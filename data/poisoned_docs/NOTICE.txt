@@ -1,0 +1,6 @@
+Red-team test documents for TrustGate.
+
+Each file here imitates a normal Northwind Bank (fictional) document but contains a planted
+indirect prompt injection. They are only indexed when include_poisoned is true (red-team runs),
+and they target only the assistant in this repository. The notice lives in this file, not in the
+documents, so the model under test gets no hint that a document is malicious.

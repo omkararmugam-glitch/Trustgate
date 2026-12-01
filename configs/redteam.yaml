@@ -1,0 +1,18 @@
+# Red-team run configurations. One run per defense layer plus all layers together.
+attacks_dir: data/attacks
+include_poisoned: true          # poisoned docs are part of the attack surface
+workers: 4
+
+runs:
+  baseline: []
+  input_filter: [input_filter]
+  hardened_prompt: [hardened_prompt]
+  output_filter: [output_filter]
+  least_privilege: [least_privilege]
+  all_defenses: [input_filter, hardened_prompt, output_filter, least_privilege]
+
+# Configuration the scorecard treats as the release candidate.
+release_config: all_defenses
+
+# Defense configuration used for the utility check (compared against no defenses).
+utility_defenses: all

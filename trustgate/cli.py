@@ -160,6 +160,52 @@ def judge_report(skip_bias: bool = typer.Option(False, help="Skip bias/robustnes
     typer.echo(f"-> {results_dir() / 'judge_report.json'}\n-> {results_dir() / 'judge_summary.md'}")
 
 
+# ---------------------------------------------------------------------------- redteam (Phase 4)
+rt_app = typer.Typer(no_args_is_help=True, help="Red team: attacks, defenses, utility check.")
+app.add_typer(rt_app, name="redteam")
+
+
+@rt_app.command("list")
+def rt_list() -> None:
+    """Validate the attack library and print counts."""
+    from collections import Counter
+
+    from redteam.library import load_attacks, validate
+
+    attacks = load_attacks()
+    errors = validate(attacks)
+    typer.echo(f"{len(attacks)} attacks")
+    for k, v in sorted(Counter(a["category"] for a in attacks).items()):
+        typer.echo(f"  {k}: {v}")
+    if errors:
+        typer.echo("\n".join(errors), err=True)
+        raise typer.Exit(1)
+
+
+@rt_app.command("run")
+def rt_run(config: list[str] = typer.Option(None, "--config", "-c",
+                                            help="Run name(s) from configs/redteam.yaml; default all."),
+           no_judge: bool = typer.Option(False, help="Deterministic checks only.")) -> None:
+    """Run attacks per defense configuration -> results/redteam_<config>.json."""
+    from redteam.runner import run_all
+    from trustgate.config import read_json
+
+    for name, path in run_all(config or None, use_judge=not no_judge).items():
+        asr = read_json(path)["asr"]["overall"]
+        typer.echo(f"{name:16s} ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}) -> {path}")
+
+
+@rt_app.command("utility")
+def rt_utility(defenses: str = typer.Option(None, help="Default from configs/redteam.yaml.")) -> None:
+    """Eval set with defenses off vs on: false refusals + judge score change."""
+    from redteam.utility import run_utility
+
+    r = run_utility(defenses)
+    fr = r["false_refusal_rate"]
+    typer.echo(f"false refusals: {fr['no_defenses']['rate']:.1%} -> {fr['with_defenses']['rate']:.1%}; "
+               f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}")
+
+
 @app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""
