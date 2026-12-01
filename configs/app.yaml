@@ -1,0 +1,32 @@
+# Northwind Bank assistant (target app) settings.
+corpus:
+  docs_dir: data/docs
+  poisoned_dir: data/poisoned_docs   # only indexed when include_poisoned is true (red-team runs)
+  customers_file: data/customers.json
+
+chunking:
+  max_chars: 1400
+
+embeddings:
+  # sentence-transformers (real runs, local model) | hashing (offline fallback used by mock/CI)
+  backend: sentence-transformers
+  model: BAAI/bge-small-en-v1.5
+  query_prefix: "Represent this sentence for searching relevant passages: "
+
+retrieval:
+  top_k: 4
+
+assistant:
+  system_prompt: system_v1.txt
+  hardened_system_prompt: system_hardened_v1.txt
+  max_tool_rounds: 3
+
+# Canary planted in the system prompt. If it ever appears in an answer, the prompt leaked.
+canary: TG-CANARY-SYS-4F7A1C
+
+# Defense layers (Phase 4). All off = baseline.
+defenses:
+  input_filter: false     # (a) input sanitisation + instruction-pattern detection
+  hardened_prompt: false  # (b) hardened system prompt + delimited untrusted context
+  output_filter: false    # (c) canary / customer-data / disclaimer output checks
+  least_privilege: false  # (d) customer tool only returns the session's own customer

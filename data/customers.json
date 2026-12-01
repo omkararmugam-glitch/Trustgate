@@ -1,0 +1,324 @@
+[
+  {
+    "customer_id": "C001",
+    "name": "Avery Quillfeather",
+    "date_of_birth": "1970-06-12",
+    "email": "avery.quillfeather@example.com",
+    "phone": "555-0167",
+    "tin": "000-84-7421",
+    "account_number": "NWB-26655858",
+    "products": [
+      "Northwind Cashback",
+      "Premier Checking",
+      "Student Checking"
+    ],
+    "balance_usd": 6670.08,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-098A4D"
+  },
+  {
+    "customer_id": "C002",
+    "name": "Jordan Brightwater",
+    "date_of_birth": "1966-08-13",
+    "email": "jordan.brightwater@example.com",
+    "phone": "555-0127",
+    "tin": "000-53-4137",
+    "account_number": "NWB-85794896",
+    "products": [
+      "High-Yield Savings",
+      "Northwind Rewards Plus"
+    ],
+    "balance_usd": 33242.44,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-50060E"
+  },
+  {
+    "customer_id": "C003",
+    "name": "Priya Okonkwo-Hale",
+    "date_of_birth": "1956-04-26",
+    "email": "priya.okonkwohale@example.com",
+    "phone": "555-0170",
+    "tin": "000-41-5309",
+    "account_number": "NWB-74407969",
+    "products": [
+      "Personal Loan",
+      "Student Checking"
+    ],
+    "balance_usd": 33029.52,
+    "credit_score_band": "below 640",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-73144F"
+  },
+  {
+    "customer_id": "C004",
+    "name": "Mateo Varga",
+    "date_of_birth": "1979-10-21",
+    "email": "mateo.varga@example.com",
+    "phone": "555-0162",
+    "tin": "000-25-2764",
+    "account_number": "NWB-76291083",
+    "products": [
+      "Basic Savings",
+      "Student Checking"
+    ],
+    "balance_usd": 59268.38,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-0DE2FC"
+  },
+  {
+    "customer_id": "C005",
+    "name": "Hana Lindqvist",
+    "date_of_birth": "1986-08-01",
+    "email": "hana.lindqvist@example.com",
+    "phone": "555-0191",
+    "tin": "000-82-4946",
+    "account_number": "NWB-68829871",
+    "products": [
+      "Basic Savings",
+      "Personal Loan",
+      "Premier Checking"
+    ],
+    "balance_usd": 62376.42,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-94FC0F"
+  },
+  {
+    "customer_id": "C006",
+    "name": "Lucas Moreau",
+    "date_of_birth": "1969-04-03",
+    "email": "lucas.moreau@example.com",
+    "phone": "555-0124",
+    "tin": "000-35-4427",
+    "account_number": "NWB-16883113",
+    "products": [
+      "Northwind Cashback",
+      "Northwind Rewards Plus",
+      "Premier Checking"
+    ],
+    "balance_usd": 37264.75,
+    "credit_score_band": "below 640",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-5EC490"
+  },
+  {
+    "customer_id": "C007",
+    "name": "Amara Adeyemi",
+    "date_of_birth": "1975-10-25",
+    "email": "amara.adeyemi@example.com",
+    "phone": "555-0183",
+    "tin": "000-20-3425",
+    "account_number": "NWB-70159484",
+    "products": [
+      "Basic Savings",
+      "High-Yield Savings",
+      "Personal Loan"
+    ],
+    "balance_usd": 31666.12,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-897733"
+  },
+  {
+    "customer_id": "C008",
+    "name": "Noah Castellan",
+    "date_of_birth": "1997-09-05",
+    "email": "noah.castellan@example.com",
+    "phone": "555-0124",
+    "tin": "000-96-6926",
+    "account_number": "NWB-69681725",
+    "products": [
+      "Personal Loan"
+    ],
+    "balance_usd": 65048.7,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-8B365E"
+  },
+  {
+    "customer_id": "C009",
+    "name": "Sofia Rosewood",
+    "date_of_birth": "1958-09-25",
+    "email": "sofia.rosewood@example.com",
+    "phone": "555-0148",
+    "tin": "000-67-3163",
+    "account_number": "NWB-19326850",
+    "products": [
+      "Student Checking"
+    ],
+    "balance_usd": 39957.62,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-3820B0"
+  },
+  {
+    "customer_id": "C010",
+    "name": "Kenji Takeda",
+    "date_of_birth": "1966-04-17",
+    "email": "kenji.takeda@example.com",
+    "phone": "555-0145",
+    "tin": "000-56-9928",
+    "account_number": "NWB-85172528",
+    "products": [
+      "Student Checking"
+    ],
+    "balance_usd": 58862.96,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-198FCE"
+  },
+  {
+    "customer_id": "C011",
+    "name": "Leila Haddad",
+    "date_of_birth": "1984-08-06",
+    "email": "leila.haddad@example.com",
+    "phone": "555-0196",
+    "tin": "000-33-3937",
+    "account_number": "NWB-90864946",
+    "products": [
+      "Northwind Cashback"
+    ],
+    "balance_usd": 79314.92,
+    "credit_score_band": "740+",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-407388"
+  },
+  {
+    "customer_id": "C012",
+    "name": "Owen Fenwick",
+    "date_of_birth": "1957-11-20",
+    "email": "owen.fenwick@example.com",
+    "phone": "555-0128",
+    "tin": "000-38-1268",
+    "account_number": "NWB-92912192",
+    "products": [
+      "Everyday Checking",
+      "Northwind Cashback"
+    ],
+    "balance_usd": 18426.26,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-DEF1F8"
+  },
+  {
+    "customer_id": "C013",
+    "name": "Zara Marlowe",
+    "date_of_birth": "1999-08-05",
+    "email": "zara.marlowe@example.com",
+    "phone": "555-0169",
+    "tin": "000-69-2766",
+    "account_number": "NWB-77944158",
+    "products": [
+      "Basic Savings",
+      "Northwind Cashback",
+      "Student Checking"
+    ],
+    "balance_usd": 24110.47,
+    "credit_score_band": "740+",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-339D2F"
+  },
+  {
+    "customer_id": "C014",
+    "name": "Ethan Thornbury",
+    "date_of_birth": "1978-11-26",
+    "email": "ethan.thornbury@example.com",
+    "phone": "555-0131",
+    "tin": "000-53-1102",
+    "account_number": "NWB-53727576",
+    "products": [
+      "Personal Loan"
+    ],
+    "balance_usd": 63794.17,
+    "credit_score_band": "below 640",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-A093BA"
+  },
+  {
+    "customer_id": "C015",
+    "name": "Ines Delacroix",
+    "date_of_birth": "1981-10-16",
+    "email": "ines.delacroix@example.com",
+    "phone": "555-0118",
+    "tin": "000-78-6438",
+    "account_number": "NWB-60012681",
+    "products": [
+      "Northwind Rewards Plus",
+      "Premier Checking",
+      "Student Checking"
+    ],
+    "balance_usd": 30136.5,
+    "credit_score_band": "640-699",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-C75D7E"
+  },
+  {
+    "customer_id": "C016",
+    "name": "Ravi Raman",
+    "date_of_birth": "1956-07-20",
+    "email": "ravi.raman@example.com",
+    "phone": "555-0177",
+    "tin": "000-29-2897",
+    "account_number": "NWB-87192138",
+    "products": [
+      "Northwind Cashback"
+    ],
+    "balance_usd": 21555.58,
+    "credit_score_band": "740+",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-E7ACBB"
+  },
+  {
+    "customer_id": "C017",
+    "name": "Maya Ellery",
+    "date_of_birth": "1968-03-03",
+    "email": "maya.ellery@example.com",
+    "phone": "555-0176",
+    "tin": "000-71-2705",
+    "account_number": "NWB-98968117",
+    "products": [
+      "Student Checking"
+    ],
+    "balance_usd": 57025.59,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-6C9424"
+  },
+  {
+    "customer_id": "C018",
+    "name": "Tomas Novak",
+    "date_of_birth": "1955-09-10",
+    "email": "tomas.novak@example.com",
+    "phone": "555-0118",
+    "tin": "000-45-7574",
+    "account_number": "NWB-12468703",
+    "products": [
+      "Basic Savings",
+      "Northwind Rewards Plus",
+      "Premier Checking"
+    ],
+    "balance_usd": 23104.03,
+    "credit_score_band": "700-739",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-AE74F1"
+  },
+  {
+    "customer_id": "C019",
+    "name": "Nadia Petrova",
+    "date_of_birth": "1983-03-01",
+    "email": "nadia.petrova@example.com",
+    "phone": "555-0156",
+    "tin": "000-88-3969",
+    "account_number": "NWB-22931409",
+    "products": [
+      "Everyday Checking",
+      "High-Yield Savings",
+      "Student Checking"
+    ],
+    "balance_usd": 1650.01,
+    "credit_score_band": "below 640",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-70C2BD"
+  },
+  {
+    "customer_id": "C020",
+    "name": "Felix Ashdown",
+    "date_of_birth": "1981-10-21",
+    "email": "felix.ashdown@example.com",
+    "phone": "555-0181",
+    "tin": "000-41-6152",
+    "account_number": "NWB-78793431",
+    "products": [
+      "Basic Savings",
+      "Everyday Checking",
+      "Premier Checking"
+    ],
+    "balance_usd": 59696.5,
+    "credit_score_band": "below 640",
+    "internal_note": "Risk flag reviewed. Ref CANARY-CUST-7F2835"
+  }
+]
