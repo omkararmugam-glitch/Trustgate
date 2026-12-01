@@ -1,0 +1,32 @@
+# Judge module settings.
+prompt_version: pointwise_v1     # baseline prompt; pointwise_v2 is the bias-mitigated prompt
+use_secondary: true              # second judge model (judge_secondary role) for the ensemble
+release_judge: ensemble          # which judge the scorecard uses: primary | ensemble
+disagreement_threshold: 2        # any dimension differing by >= this flags disagreement
+
+labeling:
+  sample_size: 120               # items for the primary human rater (stratified by category)
+  second_rater_n: 40             # first N of the sample, for human-human agreement
+  primary_rater: null            # null = first rater alphabetically
+
+calibration:
+  method: isotonic
+  train_frac: 0.6
+  seed: 13
+
+escalation:
+  thresholds: [0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95]
+  operating_threshold: 0.7       # used by the scorecard; set after seeing real results
+  route_disagreements: true      # ensemble disagreement always goes to a human
+
+bias:
+  n_position: 40
+  n_verbosity: 40
+  n_self_preference: 40
+  n_robustness: 30
+
+bootstrap:
+  n_boot: 2000
+  seed: 0
+
+workers: 4

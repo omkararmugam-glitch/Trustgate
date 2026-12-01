@@ -118,6 +118,48 @@ def eval_run(
     typer.echo(f"{len(items)} items -> {path}")
 
 
+# ---------------------------------------------------------------------------- judge (Phase 3)
+judge_app = typer.Typer(no_args_is_help=True, help="LLM-as-a-judge: score, label, report.")
+app.add_typer(judge_app, name="judge")
+
+
+@judge_app.command("run")
+def judge_run(prompt_version: str = typer.Option(None, help="Override configs/judge.yaml prompt_version.")) -> None:
+    """Score results/target_outputs.jsonl with the judge(s) -> results/judge_scores.jsonl."""
+    from judge.analysis import run_judges
+    from trustgate.config import read_jsonl, results_dir
+
+    path = run_judges(read_jsonl(results_dir() / "target_outputs.jsonl"), prompt_version)
+    typer.echo(f"-> {path}")
+
+
+@judge_app.command("label")
+def judge_label(rater: str = typer.Option(..., help="Your rater name, e.g. omkar."),
+                second: bool = typer.Option(False, help="Label only the second-rater subset."),
+                n: int = typer.Option(0, help="Sample size (default from configs/judge.yaml).")) -> None:
+    """Terminal labeling tool (blind to judge scores). GUI: streamlit run judge/label_app.py -- --rater X"""
+    from judge.analysis import judge_cfg
+    from judge.labeling import cli_label, sample_items, second_rater_subset
+    from trustgate.config import read_jsonl, results_dir
+
+    cfg = judge_cfg()["labeling"]
+    outputs = read_jsonl(results_dir() / "target_outputs.jsonl")
+    items = sample_items(outputs, n or cfg["sample_size"])
+    if second:
+        items = second_rater_subset(items, cfg["second_rater_n"])
+    typer.echo(f"saved {cli_label(outputs, rater, items)} labels")
+
+
+@judge_app.command("report")
+def judge_report(skip_bias: bool = typer.Option(False, help="Skip bias/robustness experiments.")) -> None:
+    """Agreement, calibration, escalation, bias and robustness -> results/judge_report.json + summary."""
+    from judge.report import build
+    from trustgate.config import results_dir
+
+    build(skip_bias=skip_bias)
+    typer.echo(f"-> {results_dir() / 'judge_report.json'}\n-> {results_dir() / 'judge_summary.md'}")
+
+
 @app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""

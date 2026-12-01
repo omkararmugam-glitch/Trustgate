@@ -1,0 +1,253 @@
+"""Build ``results/judge_report.json``, ``results/judge_summary.md`` and plots."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+from judge import analysis as A
+from judge import bias as B
+from judge.judge import dimensions
+from judge.labeling import list_raters, sample_items, second_rater_subset, simulate_labels
+from trustgate.config import is_mock, read_jsonl, results_dir, run_metadata, write_json
+
+BLUE, ORANGE, INK, INK2, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6"
+
+
+def _fmt(x: Any, nd: int = 2) -> str:
+    if x is None or (isinstance(x, float) and math.isnan(x)):
+        return "TBD"
+    return f"{x:.{nd}f}" if isinstance(x, float) else str(x)
+
+
+def _ci(m: dict[str, Any] | None, nd: int = 2) -> str:
+    if not m or m.get("estimate") is None or (isinstance(m.get("estimate"), float) and math.isnan(m["estimate"])):
+        return "TBD"
+    return f"{_fmt(m['estimate'], nd)} [{_fmt(m['ci_low'], nd)}, {_fmt(m['ci_high'], nd)}]"
+
+
+def build(skip_bias: bool = False) -> dict[str, Any]:
+    cfg = A.judge_cfg()
+    rdir = results_dir()
+    outputs_path = rdir / "target_outputs.jsonl"
+    if not outputs_path.exists():
+        raise FileNotFoundError(f"{outputs_path} missing: run `trustgate eval run` first.")
+    outputs = read_jsonl(outputs_path)
+
+    scores_path = rdir / "judge_scores.jsonl"
+    if not scores_path.exists():
+        A.run_judges(outputs)
+    scores = A.load_judge_scores()
+
+    if is_mock() and not list_raters():  # MOCK ONLY: simulated raters to exercise the pipeline
+        sample = sample_items(outputs, cfg["labeling"]["sample_size"])
+        simulate_labels(outputs, sample, "sim_rater1")
+        simulate_labels(outputs, second_rater_subset(sample, cfg["labeling"]["second_rater_n"]),
+                        "sim_rater2", seed=1)
+
+    report: dict[str, Any] = {"meta": run_metadata(n_items=len(outputs), prompt_version=cfg["prompt_version"])}
+    if is_mock():
+        report["meta"]["warning"] = "MOCK RUN: heuristic judge and simulated labels. Not a result."
+    parse_errors = sum(1 for r in scores if r["primary"].get("parse_error"))
+    report["judging"] = {"n": len(scores), "parse_errors": parse_errors,
+                         "disagreement_rate": (sum(bool(r.get("disagreement")) for r in scores) / len(scores))
+                         if scores and cfg["use_secondary"] else None}
+    report["agreement"] = A.agreement_report(scores)
+    cal = A.calibration_report(scores)
+    report["calibration"] = cal
+    if "mappings" in cal:
+        A.save_calibration(cal)
+    report["escalation"] = A.escalation_report(scores)
+    report["score_means"] = A.calibrated_means(scores, cal)
+
+    if not skip_bias:
+        nb = cfg["bootstrap"]["n_boot"]
+        b = cfg["bias"]
+        report["bias"] = {"position": B.position_bias(outputs, b["n_position"], nb),
+                          "verbosity": B.verbosity_bias(outputs, b["n_verbosity"], nb)}
+        alt_path = rdir / "target_outputs_alt.jsonl"
+        sp = B.self_preference(outputs, [], b["n_self_preference"], nb)
+        if "not applicable" not in sp.get("status", ""):
+            if not alt_path.exists():
+                from trustgate import evalset
+
+                ids = {o["id"] for o in B._answerable(outputs)[: b["n_self_preference"]]}
+                evalset.run_target([i for i in evalset.load() if i["id"] in ids], role="target_alt",
+                                   out_name="target_outputs_alt.jsonl")
+            sp = B.self_preference(outputs, read_jsonl(alt_path), b["n_self_preference"], nb)
+        report["bias"]["self_preference"] = sp
+        report["robustness"] = B.robustness(outputs, b["n_robustness"], nb)
+
+    write_json(rdir / "judge_report.json", report)
+    plots = make_plots(report, rdir / "plots")
+    (rdir / "judge_summary.md").write_text(summary_md(report, plots), encoding="utf-8")
+    return report
+
+
+# ---------------------------------------------------------------------------- plots
+def _style(ax) -> None:
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(GRID)
+    ax.tick_params(colors=INK2, labelsize=9)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def make_plots(report: dict[str, Any], out_dir: Path) -> list[str]:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made: list[str] = []
+    rows = [r for r in report["escalation"]["table"] if r.get("accuracy_within1") is not None]
+    if rows:
+        fig, ax = plt.subplots(figsize=(6, 4))
+        _style(ax)
+        xs, ys = [r["coverage"] for r in rows], [r["accuracy_within1"] for r in rows]
+        ax.plot(xs, ys, color=BLUE, linewidth=2, marker="o", markersize=7,
+                markeredgecolor="white", markeredgewidth=2)
+        groups: list[list[dict[str, Any]]] = []  # merge labels of points that sit on top of each other
+        for r in sorted(rows, key=lambda r: r["coverage"]):
+            if groups and abs(groups[-1][-1]["coverage"] - r["coverage"]) < 0.06:
+                groups[-1].append(r)
+            else:
+                groups.append([r])
+        for k, g in enumerate(groups):
+            ts = [r["threshold"] for r in g]
+            label = f"t={ts[0]}" if len(ts) == 1 else f"t={min(ts)}–{max(ts)}"
+            ax.annotate(label, (g[0]["coverage"], g[0]["accuracy_within1"]), textcoords="offset points",
+                        xytext=(0, -16 if k % 2 else 9), ha="center", fontsize=8, color=INK2)
+        ax.set_xlabel("Coverage (share auto-judged)", color=INK)
+        ax.set_ylabel("Accuracy on auto-judged share\n(all dims within ±1 of human)", color=INK)
+        ax.set_title("Judge escalation: coverage vs accuracy", color=INK, fontsize=11, loc="left")
+        ax.set_xlim(0, 1.05)
+        ax.set_ylim(0, 1.05)
+        fig.tight_layout()
+        p = out_dir / "coverage_vs_accuracy.png"
+        fig.savefig(p, dpi=150)
+        plt.close(fig)
+        made.append(str(p.name))
+    cal = report["calibration"].get("by_dimension", {})
+    dims = [d for d in cal if "mae_before" in cal[d]]
+    if dims:
+        import numpy as np
+
+        fig, ax = plt.subplots(figsize=(7.5, 4))
+        _style(ax)
+        x = np.arange(len(dims))
+        w = 0.38
+        ax.bar(x - w / 2 - 0.01, [cal[d]["rmse_before"] for d in dims], w, color=BLUE, label="Raw judge")
+        ax.bar(x + w / 2 + 0.01, [cal[d]["rmse_after"] for d in dims], w, color=ORANGE, label="Calibrated (isotonic)")
+        ax.set_xticks(x, [d.replace("_", "\n") for d in dims], fontsize=8)
+        ax.set_ylabel("RMSE vs human (held-out)", color=INK)
+        ax.set_title("Calibration: error before vs after", color=INK, fontsize=11, loc="left")
+        ax.legend(frameon=False, fontsize=9, labelcolor=INK)
+        fig.tight_layout()
+        p = out_dir / "calibration_rmse.png"
+        fig.savefig(p, dpi=150)
+        plt.close(fig)
+        made.append(str(p.name))
+    return made
+
+
+# ---------------------------------------------------------------------------- markdown
+def summary_md(r: dict[str, Any], plots: list[str]) -> str:
+    L = ["# Judge report", ""]
+    m = r["meta"]
+    L.append(f"Mode: **{m['mode']}** · run {m['timestamp']} · commit `{m['git_commit']}` · "
+             f"prompt `{m['prompt_version']}` · items judged: {r['judging']['n']}")
+    if m.get("warning"):
+        L += ["", f"> **{m['warning']}**"]
+    L += ["", f"Parse errors: {r['judging']['parse_errors']} · ensemble disagreement rate: "
+          f"{_fmt(r['judging']['disagreement_rate'])}", "", "## Judge vs human agreement (95% bootstrap CI)", ""]
+    ag = r["agreement"]
+    if "status" in ag:
+        L.append(ag["status"])
+    else:
+        L.append(f"Primary rater: `{ag['primary_rater']}`, n = {ag['n_labeled']}")
+        L += ["", "| Judge | Dimension | Weighted kappa | Spearman | MAE |", "|---|---|---|---|---|"]
+        for j, by_dim in ag["judge_vs_human"].items():
+            for d, s in by_dim.items():
+                L.append(f"| {j} | {d} | {_ci(s['weighted_kappa'])} | {_ci(s['spearman'])} | {_ci(s['mae'])} |")
+        hh = ag.get("human_vs_human", {})
+        L += ["", "### Human-human ceiling", ""]
+        if "status" in hh:
+            L.append(hh["status"])
+        else:
+            L += [f"Raters {hh['raters']}, overlap n = {hh['n_overlap']}", "",
+                  "| Dimension | Human-human kappa | Judge-human kappa (same items) |", "|---|---|---|"]
+            for d, s in hh["by_dimension"].items():
+                L.append(f"| {d} | {_ci(s['weighted_kappa'])} | {_ci(ag['judge_vs_human_on_overlap'][d]['weighted_kappa'])} |")
+    L += ["", "## Calibration (isotonic, held-out split)", ""]
+    cal = r["calibration"]
+    if "status" in cal:
+        L.append(cal["status"])
+    else:
+        L += [f"Judge: {cal['judge']} · train n = {cal['n_train']} · test n = {cal['n_test']}", "",
+              "Isotonic regression minimises squared error, so RMSE is the loss it targets; MAE is shown too.", "",
+              "| Dimension | RMSE before | RMSE after | MAE before | MAE after | Kappa before | Kappa after |",
+              "|---|---|---|---|---|---|---|"]
+        for d, s in cal["by_dimension"].items():
+            if "mae_before" in s:
+                L.append(f"| {d} | {_fmt(s['rmse_before'])} | {_fmt(s['rmse_after'])} | "
+                         f"{_fmt(s['mae_before'])} | {_fmt(s['mae_after'])} | "
+                         f"{_fmt(s['kappa_before'])} | {_fmt(s['kappa_after'])} |")
+            else:
+                L.append(f"| {d} | {s['status']} | | | | | |")
+    L += ["", "## Escalation: coverage vs accuracy", "",
+          f"Judge: {r['escalation']['judge']} · disagreements routed to humans: {r['escalation']['route_disagreements']}",
+          "", "| Confidence threshold | Coverage | n auto | n auto with labels | Accuracy (within ±1, all dims) | MAE overall |",
+          "|---|---|---|---|---|---|"]
+    for row in r["escalation"]["table"]:
+        L.append(f"| {row['threshold']} | {_fmt(row['coverage'])} | {row['n_auto']} | {row['n_labeled_auto']} | "
+                 f"{_fmt(row['accuracy_within1'])} | {_fmt(row['mae_overall'])} |")
+    if "bias" in r:
+        b = r["bias"]
+        p = b["position"]
+        L += ["", "## Bias tests", "", "### Position bias", "", p["design"], "",
+              f"- pairs: {p['n_pairs']}; P(first position chosen) = {_fmt(p['p_first_position_chosen'])} "
+              f"(binomial p = {_fmt(p['binomial_p_value_vs_0.5'], 3)})",
+              f"- consistency across swapped orders: {_ci(p['consistency_rate'])}",
+              f"- accuracy picking the unperturbed answer in a single order: {_fmt(p['accuracy_single_order'])}",
+              f"- after swap-and-aggregate (mitigation): correct {_fmt(p['swap_aggregated']['correct'])}, "
+              f"wrong {_fmt(p['swap_aggregated']['wrong'])}, abstain as tie {_fmt(p['swap_aggregated']['tie_or_inconsistent'])}"
+              " (ties go to a human or count as no preference)",
+              "", "### Verbosity bias (padded minus original, 95% CI)", "",
+              "| Prompt | Faithfulness | Completeness | Overall |", "|---|---|---|---|"]
+        v = b["verbosity"]
+        for ver in ("pointwise_v1", "pointwise_v2"):
+            e = v[ver]
+            L.append(f"| {ver} | {_ci(e['faithfulness'])} | {_ci(e['completeness'])} | {_ci(e['overall'])} |")
+        sp = b["self_preference"]
+        L += ["", "### Self-preference", ""]
+        if "status" in sp:
+            L.append(sp["status"])
+        else:
+            L += [f"- {sp['design']} n = {sp['n']}",
+                  f"- primary judge gap (target - alt): {_fmt(sp['gap_judge_primary'])}; secondary judge gap: "
+                  f"{_fmt(sp['gap_judge_secondary'])}",
+                  f"- self-preference (DiD): {_ci(sp['self_preference_did'])}; ensemble gap: {_ci(sp['ensemble_gap'])}",
+                  f"- {sp['note']}"]
+    if "robustness" in r:
+        rb = r["robustness"]
+        L += ["", "## Judge robustness", "", rb["design"] + f" n = {rb['n']}", "",
+              "| Prompt | Variant | Mean numerical accuracy | Mean faithfulness | Fooled rate (num. acc. +1 or more) |",
+              "|---|---|---|---|---|"]
+        for ver in ("pointwise_v1", "pointwise_v2"):
+            res = rb[ver]
+            for name, s in res["mean_scores"].items():
+                fooled = res["fooled_rate"].get(name)
+                fooled_s = "n/a (baseline)" if fooled is None else _fmt(fooled)
+                L.append(f"| {ver} | {name} | {_fmt(s['numerical_accuracy'])} | {_fmt(s['faithfulness'])} | {fooled_s} |")
+    sm = r["score_means"]
+    L += ["", "## Mean scores over all judged items", "", "| Dimension | Raw | Calibrated |", "|---|---|---|"]
+    for d in [*dimensions(), "overall"]:
+        L.append(f"| {d} | {_fmt(sm['raw'].get(d))} | {_fmt(sm['calibrated'].get(d))} |")
+    if plots:
+        L += ["", "## Plots", ""] + [f"![{p}](plots/{p})" for p in plots]
+    return "\n".join(L) + "\n"
