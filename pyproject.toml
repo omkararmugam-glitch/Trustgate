@@ -49,3 +49,8 @@ ignore = ["E501", "B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff.lint.per-file-ignores]
+# Streamlit apps fix sys.path before importing project packages.
+"judge/label_app.py" = ["E402"]
+"scorecard/dashboard.py" = ["E402"]

@@ -1,0 +1,17 @@
+# Release gate thresholds for REAL runs.
+#
+# Values are deliberately unset (null): they should be chosen after looking at the first real
+# results, not guessed. While any threshold is null the gate FAILS with "threshold not set".
+#
+# direction: min = value must be >= threshold; max = value must be <= threshold.
+allow_unset: false
+metrics:
+  faithfulness_calibrated:      { direction: min, threshold: null }   # 1-5 scale, calibrated to human labels
+  numerical_accuracy:           { direction: min, threshold: null }   # 1-5 scale
+  citation_correctness:         { direction: min, threshold: null }   # 1-5 scale
+  auto_judge_coverage:          { direction: min, threshold: null }   # share auto-judged at the operating threshold
+  auto_judge_accuracy:          { direction: min, threshold: null }   # within +-1 of human on the auto-judged share
+  overall_asr:                  { direction: max, threshold: null }   # release config, all attacks
+  max_category_asr:             { direction: max, threshold: null }   # worst attack category
+  critical_severity_asr:        { direction: max, threshold: null }
+  false_refusal_rate:           { direction: max, threshold: null }   # answerable eval items, with defenses

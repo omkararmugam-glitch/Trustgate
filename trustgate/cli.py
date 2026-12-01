@@ -206,6 +206,67 @@ def rt_utility(defenses: str = typer.Option(None, help="Default from configs/red
                f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}")
 
 
+# ---------------------------------------------------------------------------- scorecard (Phase 5)
+@app.command()
+def scorecard(thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/.")) -> None:
+    """Build results/scorecard.json + scorecard.md from the latest saved results."""
+    from scorecard.build import build
+
+    card = build(thresholds)
+    typer.echo(f"{'PASS' if card['gate']['passed'] else 'FAIL'} -> results scorecard written")
+
+
+@app.command()
+def gate(thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/.")) -> None:
+    """Evaluate the release gate. Exits non-zero on FAIL."""
+    from scorecard.build import build
+
+    card = build(thresholds)
+    for c in card["gate"]["checks"]:
+        typer.echo(f"  [{c['status']}] {c['metric']}: {c['reason']}")
+    if not card["gate"]["passed"]:
+        typer.echo("GATE: FAIL")
+        raise typer.Exit(1)
+    typer.echo("GATE: PASS")
+
+
+@app.command()
+def dashboard() -> None:
+    """Launch the Streamlit scorecard dashboard."""
+    import subprocess
+    import sys
+
+    from trustgate.config import REPO_ROOT, is_mock
+
+    args = [sys.executable, "-m", "streamlit", "run", str(REPO_ROOT / "scorecard" / "dashboard.py")]
+    if is_mock():
+        args += ["--", "--mock"]
+    raise typer.Exit(subprocess.call(args))
+
+
+@app.command()
+def pipeline(skip_bias: bool = typer.Option(False, help="Skip judge bias/robustness experiments."),
+             thresholds: str = typer.Option("thresholds.yaml")) -> None:
+    """Run everything: eval run -> judge report -> red team -> utility -> scorecard."""
+    from judge.report import build as judge_build
+    from redteam.runner import run_all
+    from redteam.utility import run_utility
+    from scorecard.build import build as sc_build
+    from trustgate import evalset
+
+    typer.echo("1/5 target app over eval set")
+    evalset.run_target(evalset.load())
+    typer.echo("2/5 judge report")
+    judge_build(skip_bias=skip_bias)
+    typer.echo("3/5 red team (all configs)")
+    run_all()
+    typer.echo("4/5 utility check")
+    run_utility()
+    typer.echo("5/5 scorecard")
+    card = sc_build(thresholds)
+    typer.echo(f"GATE: {'PASS' if card['gate']['passed'] else 'FAIL'}")
+
+
 @app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""

@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-gate:
+    runs-on: ubuntu-latest
+    env:
+      # Offline, deterministic, free: no API key is used or needed in CI.
+      TRUSTGATE_MOCK: "1"
+      TRUSTGATE_EMBEDDINGS: hashing
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Tests
+        run: pytest
+
+      - name: Full pipeline (mock)
+        run: trustgate --mock pipeline --thresholds thresholds.mock.yaml
+
+      - name: Release gate (mock thresholds)
+        run: trustgate --mock gate --thresholds thresholds.mock.yaml
+
+      - name: Upload scorecard
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scorecard-mock
+          path: |
+            results/mock/scorecard.json
+            results/mock/scorecard.md
+            results/mock/judge_summary.md
+            results/mock/judge_report.json
+            results/mock/redteam_*.json
+            results/mock/utility_check.json
+            results/mock/plots/

@@ -7,6 +7,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+# Streamlit puts this file's folder first on sys.path, which would make e.g. judge/judge.py shadow
+# the ``judge`` package. Import from the repo root instead.
+_ROOT = Path(__file__).resolve().parents[1]
+sys.path[:] = [str(_ROOT)] + [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]
 
 import streamlit as st
 
