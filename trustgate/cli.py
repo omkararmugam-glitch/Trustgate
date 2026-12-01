@@ -268,6 +268,15 @@ def pipeline(skip_bias: bool = typer.Option(False, help="Skip judge bias/robustn
 
 
 @app.command()
+def report() -> None:
+    """Regenerate README results table, docs/results.md and resume/demo drafts from REAL results."""
+    from scorecard.report import write_all
+
+    for k, v in write_all().items():
+        typer.echo(f"{k}: {v}")
+
+
+@app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""
     from trustgate.llm_client import usage_summary
