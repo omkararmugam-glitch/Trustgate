@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import random
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -106,6 +107,7 @@ class LLMClient:
         self.usage_log = (cache_dir or CACHE_DIR) / "usage.jsonl"
         self.use_cache = use_cache
         self._client = None
+        self._lock = threading.Lock()
         self.session_cost = 0.0
         self.session_calls = 0
 
@@ -183,7 +185,9 @@ class LLMClient:
             except ImportError as e:  # pragma: no cover
                 raise LLMError("pip install anthropic") from e
             # We implement our own retry/backoff so it is visible and configurable.
-            self._client = anthropic.Anthropic(max_retries=0, timeout=600.0)
+            with self._lock:
+                if self._client is None:
+                    self._client = anthropic.Anthropic(max_retries=0, timeout=600.0)
         return self._client
 
     def _call_with_retries(self, request: dict[str, Any]) -> LLMResponse:
@@ -247,9 +251,10 @@ class LLMClient:
             meta["stop_details"] = stop_details.model_dump(mode="json", exclude_none=True)
         if msg.model != request["model"]:
             meta["served_by_fallback"] = True
-        self.session_calls += 1
         cost = self.price(msg.model, in_tok, out_tok)
-        self.session_cost += cost
+        with self._lock:
+            self.session_calls += 1
+            self.session_cost += cost
         return LLMResponse(content=content, model=msg.model, stop_reason=msg.stop_reason,
                            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
 
@@ -286,7 +291,7 @@ class LLMClient:
             "cached": resp.cached,
             "stop_reason": resp.stop_reason,
         }
-        with open(self.usage_log, "a", encoding="utf-8") as fh:
+        with self._lock, open(self.usage_log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
 
 

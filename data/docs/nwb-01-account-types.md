@@ -39,5 +39,5 @@ High-Yield Savings pays a tiered variable rate (see NWB-03). It does not come wi
 ## Who can open an account
 
 - Customers aged 18 or older can open any personal account in their own name.
-- Customers aged 16 or 17 can open Everyday Checking or Basic Savings only as a joint account with an adult co-owner.
+- Customers aged 16 or 17 can open Everyday Checking or Basic Savings only as a joint account with an adult co-owner. Customers aged 17 who qualify for Student Checking must also open it as a joint account with an adult co-owner.
 - A joint account can have up to 4 owners. Every owner must complete identity verification (see NWB-08).
