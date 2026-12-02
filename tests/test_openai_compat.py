@@ -209,6 +209,23 @@ def test_configured_rpd_stops_before_network(make):
     assert len(server.requests) == 2
 
 
+def test_schema_failure_400_returns_raw_output_not_an_error(make):
+    bad = httpx.Response(400, json={"error": {"message": "Failed to generate JSON. Please adjust your prompt.",
+                                              "type": "invalid_request_error", "code": "json_validate_failed",
+                                              "failed_generation": '{"scores": {"faithfulness": 4}'}})
+    server = Server(bad)
+    resp = ask(make(server), json_schema={"type": "object"})
+    assert resp.stop_reason == "error:json_validate_failed"
+    assert resp.text == '{"scores": {"faithfulness": 4}'      # the caller's parser decides what to do
+    assert len(server.requests) == 1 and make.sleeps == []   # not retried as a transport error
+
+
+def test_other_400_is_still_an_error(make):
+    server = Server(httpx.Response(400, json={"error": {"message": "bad request", "code": "invalid_value"}}))
+    with pytest.raises(LLMError, match="Non-retryable"):
+        ask(make(server))
+
+
 def test_402_is_not_retried_and_explains(make):
     server = Server(httpx.Response(402, json={"error": {"message": "Payment required", "code": "2314"}}))
     with pytest.raises(LLMError, match="no paid API access"):

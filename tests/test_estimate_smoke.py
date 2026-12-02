@@ -63,10 +63,18 @@ def test_estimate_prints_days_per_provider(monkeypatch):
     text = E.render(est)
     assert "Days needed per provider" in text and "Second judge scope: labeled_subset" in text
     providers = {p["provider"]: p for p in est["providers"]}
-    assert set(providers) == {"mistral", "groq"}
+    assert set(providers) == {"groq"}
     groq = providers["groq"]
     assert groq["days"] and groq["days"] >= 1 and f"{groq['days']} day(s)" in text
-    assert providers["mistral"]["days"] is None and "no daily limit configured" in text
+    buckets = {b["bucket"] for b in est["budgets"]}
+    assert {"groq|openai/gpt-oss-120b", "groq|qwen/qwen3.8-27b", "groq|openai/gpt-oss-20b"} <= buckets
+
+
+def test_estimate_marks_provider_without_daily_limit(monkeypatch):
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "mistral")
+    est = E.build()
+    providers = {p["provider"]: p for p in est["providers"]}
+    assert providers["mistral"]["days"] is None and "no daily limit configured" in E.render(est)
 
 
 # ---------------------------------------------------------------------------- smoke

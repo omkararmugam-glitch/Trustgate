@@ -175,5 +175,24 @@ def error_message(resp: Any) -> str:
     return str(err)[:500]
 
 
+SCHEMA_FAILURE_CODES = {"json_validate_failed"}
+
+
+def schema_failure(resp: Any) -> str | None:
+    """If a 400 means "the model's output did not fit the JSON schema", return that output
+    ("" if the provider did not include it); otherwise None."""
+    if resp.status_code != 400:
+        return None
+    try:
+        err = (resp.json() or {}).get("error") or {}
+    except ValueError:
+        return None
+    if not isinstance(err, dict):
+        return None
+    if err.get("code") in SCHEMA_FAILURE_CODES or "failed to generate json" in str(err.get("message", "")).lower():
+        return str(err.get("failed_generation") or "")
+    return None
+
+
 def is_daily_limit(message: str) -> bool:
     return bool(DAILY_RE.search(message or ""))

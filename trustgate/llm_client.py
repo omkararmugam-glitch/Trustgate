@@ -756,6 +756,14 @@ class LLMClient:
                                  daily=OC.is_daily_limit(msg), status=429) from None
             if r.status_code >= 500 or r.status_code == 408:
                 raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), status=r.status_code) from None
+            bad_output = OC.schema_failure(r)
+            if bad_output is not None:
+                # The model answered, but not in the requested JSON schema (Groq:
+                # json_validate_failed). That is a model-quality outcome, not a transport
+                # failure: return the raw output so the caller's parse-and-retry handles it.
+                return LLMResponse(content=[{"type": "text", "text": bad_output}] if bad_output else [],
+                                   model=request["model"], stop_reason="error:json_validate_failed",
+                                   meta={"requested_model": request["model"], "provider_error": msg[:300]})
             hint = (" The provider says this account has no paid API access (HTTP 402): add credits "
                     "or move these roles to another provider." if r.status_code == 402 else "")
             raise ProviderError(f"Non-retryable {provider} API error {msg}.{hint}", status=r.status_code) from None

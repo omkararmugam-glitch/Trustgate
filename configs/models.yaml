@@ -1,4 +1,4 @@
-# Active profile: `provider` below, or env TRUSTGATE_PROVIDER (mistral | groq | cerebras |
+# Active profile: `provider` below, or env TRUSTGATE_PROVIDER (groq | mistral | cerebras |
 # gemini | anthropic). An empty TRUSTGATE_PROVIDER means "use this file".
 # Each provider has a `kind` (gemini | anthropic | openai_compatible), its own pricing, limits
 # and roles. A role may set `provider:` to run on another provider; that provider's
@@ -6,19 +6,17 @@
 # Override a single role's model with env TRUSTGATE_MODEL_<ROLE> (e.g. TRUSTGATE_MODEL_JUDGE).
 #
 # Limits: each number is either plain or {value: N, verified: "..."}. "unverified" means
-# nobody has checked it against this account. Sources are noted next to each block. Check
-# your real limits in each provider's console and update `verified` with the date. Requests
+# nobody has checked it against this account. Sources are noted next to each block. Requests
 # and tokens per day are counted in .cache/quota_state.json (survives restarts, resets on the
 # provider's calendar day in `daily_reset_tz`). `scope: model` = limits per model;
 # `scope: provider` = one shared budget for the key.
 #
-# MODEL IDS: chosen from the providers' public docs on 2026-12-02, NOT from a model list for
-# your keys (no Mistral / Groq / Cerebras key was set). Run `trustgate models` once the keys
-# are in .env; it lists what your keys can access and flags configured ids that are missing.
-provider: mistral
+# Default: FREE TIER ONLY (Groq). Mistral needs paid API access (HTTP 402 on this account,
+# 2026-12-03), Cerebras is a 30-day trial credit. Run `trustgate smoke` to check every provider.
+provider: groq
 
 providers:
-  # -------------------------------------------------------------------------- Mistral
+  # -------------------------------------------------------------------------- Mistral (needs paid API access)
   mistral:
     kind: openai_compatible
     base_url: https://api.mistral.ai/v1      # Mistral's native chat API (OpenAI-shaped). Their
@@ -70,39 +68,53 @@ providers:
         max_tokens: 16000
         fallbacks: false
 
-  # -------------------------------------------------------------------------- Groq
+  # -------------------------------------------------------------------------- Groq (default, free)
   groq:
     kind: openai_compatible
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
-    json_schema_strict: false   # gpt-oss supports strict; false = best effort for every model
-    # Source: console.groq.com/docs/rate-limits, read 2026-12-02. The page did not make clear
-    # whether this table is the Free or Developer plan. Your org's real values:
-    # console.groq.com/settings/limits. Groq also sends retry-after on 429s (honoured).
+    json_schema_strict: false   # best effort; gpt-oss and qwen3.8 both returned valid JSON in the probe
+    # Models: from `trustgate models -p groq` for this key on 2026-12-03 (chat-capable:
+    # openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b [preview], allam-2-7b).
+    # Each model has its own quota, so the roles are spread over three models:
+    #   target           openai/gpt-oss-120b  only model whose tool calling worked in the probe
+    #   judge            qwen/qwen3.8-27b     a different family from the assistant (no self-grading);
+    #                                         JSON output worked; tool calling failed (judges use none).
+    #                                         Groq marks it preview: "may be discontinued at short notice".
+    #   judge_secondary  openai/gpt-oss-20b   a different family from the main judge
+    # The self-preference bias test needs judge == target, so it reports "not applicable" here.
+    #
+    # Limits. RPD and TPM: verified 2026-12-03 from Groq's x-ratelimit-* response headers for this
+    # key (limit-requests 1000, limit-tokens 8000, same for all three models). Groq refills the
+    # daily request budget continuously (reset ~86 s per request), so the calendar-day counter
+    # here is conservative; a real 429 is honoured either way. RPM and TPD are not in the headers:
+    # unverified (docs table, 2026-12-02).
     limits:
       scope: model
-      daily_reset_tz: UTC              # unverified
+      daily_reset_tz: UTC
       default:
-        requests_per_minute: { value: 30, verified: unverified }
-        requests_per_day: { value: 1000, verified: unverified }
-        tokens_per_minute: { value: 8000, verified: unverified }
-        tokens_per_day: { value: 200000, verified: unverified }
+        requests_per_minute: { value: 30, verified: "unverified: docs table 2026-12-02" }
+        requests_per_day: { value: 1000, verified: "2026-12-03: x-ratelimit-limit-requests header" }
+        tokens_per_minute: { value: 8000, verified: "2026-12-03: x-ratelimit-limit-tokens header" }
+        tokens_per_day: { value: 200000, verified: "unverified: docs table 2026-12-02" }
       per_model:
-        openai/gpt-oss-120b:
+        openai/gpt-oss-120b: &groq_free
           requests_per_minute: { value: 30, verified: "unverified: docs table 2026-12-02" }
-          requests_per_day: { value: 1000, verified: "unverified: docs table 2026-12-02" }
-          tokens_per_minute: { value: 8000, verified: "unverified: docs table 2026-12-02" }
+          requests_per_day: { value: 1000, verified: "2026-12-03: x-ratelimit-limit-requests header" }
+          tokens_per_minute: { value: 8000, verified: "2026-12-03: x-ratelimit-limit-tokens header" }
           tokens_per_day: { value: 200000, verified: "unverified: docs table 2026-12-02" }
-        openai/gpt-oss-20b:
-          requests_per_minute: { value: 30, verified: "unverified: docs table 2026-12-02" }
-          requests_per_day: { value: 1000, verified: "unverified: docs table 2026-12-02" }
-          tokens_per_minute: { value: 8000, verified: "unverified: docs table 2026-12-02" }
-          tokens_per_day: { value: 200000, verified: "unverified: docs table 2026-12-02" }
-    pricing_per_mtok: {}     # unverified: not configured
+        openai/gpt-oss-20b: *groq_free
+        qwen/qwen3.8-27b: *groq_free
+    pricing_per_mtok: {}     # free tier: not billed
     roles:
-      target: { model: openai/gpt-oss-120b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
+      target:                  # the assistant under test
+        model: openai/gpt-oss-120b
+        reasoning_effort: low
+        temperature: null
+        max_tokens: 4000
+        fallbacks: false       # never: a refused attack must not be re-answered by another model
       target_alt: { model: openai/gpt-oss-20b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
-      judge: { model: openai/gpt-oss-120b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false }
+      judge: { model: qwen/qwen3.8-27b, temperature: 0, max_tokens: 4000, fallbacks: false }
       judge_secondary: { model: openai/gpt-oss-20b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false }
       generator: { model: openai/gpt-oss-120b, reasoning_effort: medium, temperature: null, max_tokens: 16000, fallbacks: false }
 

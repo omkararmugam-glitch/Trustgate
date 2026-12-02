@@ -60,14 +60,22 @@ def test_role_override_env(monkeypatch, tmp_path):
     assert client.role_settings("judge")["model"] == "claude-haiku-5-5"
 
 
-def test_default_profile_is_mistral_with_groq_second_judge(monkeypatch):
+def test_default_profile_is_free_groq_with_three_models(monkeypatch):
     monkeypatch.setenv("TRUSTGATE_PROVIDER", "")   # empty = use configs/models.yaml
     client = LLMClient(mock=True)
-    assert client.provider == "mistral"
-    assert client.role_settings("target")["provider"] == "mistral"
+    assert client.provider == "groq"
+    roles = {r: client.role_settings(r) for r in ("target", "judge", "judge_secondary")}
+    assert all(s["provider"] == "groq" for s in roles.values())
+    # judge differs from the assistant, and the second judge differs from the main judge
+    assert roles["judge"]["model"] != roles["target"]["model"]
+    assert roles["judge_secondary"]["model"] != roles["judge"]["model"]
+
+
+def test_mistral_profile_still_routes_second_judge_to_groq(monkeypatch):
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "mistral")
+    client = LLMClient(mock=True)
     assert client.role_settings("judge")["provider"] == "mistral"
-    second = client.role_settings("judge_secondary")
-    assert second["provider"] == "groq" and second["model"] != client.role_settings("judge")["model"]
+    assert client.role_settings("judge_secondary")["provider"] == "groq"
 
 
 def test_price_is_date_effective(monkeypatch):
