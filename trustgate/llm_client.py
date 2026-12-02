@@ -43,7 +43,7 @@ from typing import Any
 from trustgate import openai_compat as OC
 from trustgate import quota as Q
 from trustgate.config import CACHE_DIR, is_mock, load_yaml
-from trustgate.errors import LLMError, QuotaExhausted
+from trustgate.errors import LLMError, ProviderError, QuotaExhausted
 from trustgate.quota import RateLimiter
 
 __all__ = ["LLMClient", "LLMError", "LLMResponse", "QuotaExhausted", "RateLimiter", "cache_key",
@@ -114,9 +114,10 @@ class _Retryable(Exception):
     """A provider error worth retrying. ``retry_after`` is the server's requested wait (s)."""
 
     def __init__(self, message: str, *, retry_after: float | None = None, daily: bool = False,
-                 rate_limited: bool = False) -> None:
+                 rate_limited: bool = False, status: int | None = None) -> None:
         super().__init__(message)
         self.retry_after, self.daily, self.rate_limited = retry_after, daily, rate_limited
+        self.status = status
 
 
 RESUME_HINT = ("Completed calls are cached on disk; re-run the same command to resume "
@@ -512,7 +513,10 @@ class LLMClient:
         est = estimate_tokens(request) + int(self.provider_cfg(provider).get("tpm_output_reserve", 1000))
         last = ""
         for attempt in range(1, attempts + 1):
-            ticket = guard.before_request(est)
+            try:
+                ticket = guard.before_request(est)
+            except QuotaExhausted as e:
+                raise e.named(provider, request["model"]) from None
             try:
                 resp = call(request)
             except _Retryable as e:
@@ -521,7 +525,8 @@ class LLMClient:
                 wait = e.retry_after
                 if e.rate_limited and (e.daily or (wait is not None and wait > max_after)):
                     why = "daily limit" if e.daily else f"server asked to wait {wait:.0f}s"
-                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}") from None
+                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}").named(
+                        provider, request["model"]) from None
                 if wait is not None and wait > max_after:
                     wait = None  # not a quota signal: fall back to normal backoff
                 if attempt < attempts:
@@ -550,8 +555,8 @@ class LLMClient:
             if code == 429 or code >= 500 or code == 408:
                 raw = redact(getattr(e, "details", "") or "")
                 raise _Retryable(msg, retry_after=_retry_after_s(e), rate_limited=code == 429,
-                                 daily=code == 429 and OC.is_daily_limit(f"{msg} {raw}")) from None
-            raise LLMError(f"Non-retryable Gemini API error {msg}") from None
+                                 daily=code == 429 and OC.is_daily_limit(f"{msg} {raw}"), status=code) from None
+            raise ProviderError(f"Non-retryable Gemini API error {msg}", status=code) from None
         except (httpx.TransportError, ConnectionError, TimeoutError) as e:
             raise _Retryable(redact(f"{type(e).__name__}: {e}")) from None
 
@@ -564,13 +569,14 @@ class LLMClient:
             headers = getattr(getattr(e, "response", None), "headers", None)
             msg = redact(e)
             raise _Retryable(msg, retry_after=OC.parse_retry_after(headers), rate_limited=True,
-                             daily=OC.is_daily_limit(msg)) from None
+                             daily=OC.is_daily_limit(msg), status=429) from None
         except (anthropic.APIConnectionError, anthropic.InternalServerError) as e:
             raise _Retryable(redact(e)) from None
         except anthropic.APIStatusError as e:
             if e.status_code >= 500 or e.status_code == 529:
-                raise _Retryable(redact(e)) from None
-            raise LLMError(f"Non-retryable API error {e.status_code}: {redact(e.message)}") from None
+                raise _Retryable(redact(e), status=e.status_code) from None
+            raise ProviderError(f"Non-retryable API error {e.status_code}: {redact(e.message)}",
+                                status=e.status_code) from None
 
     # ------------------------------------------------------------------ Gemini
     def _sdk(self, provider: str, factory: Callable[[], Any]) -> Any:
@@ -747,12 +753,12 @@ class LLMClient:
             msg = redact(f"{r.status_code}: {OC.error_message(r)}")
             if r.status_code == 429:
                 raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), rate_limited=True,
-                                 daily=OC.is_daily_limit(msg)) from None
+                                 daily=OC.is_daily_limit(msg), status=429) from None
             if r.status_code >= 500 or r.status_code == 408:
-                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers)) from None
+                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), status=r.status_code) from None
             hint = (" The provider says this account has no paid API access (HTTP 402): add credits "
                     "or move these roles to another provider." if r.status_code == 402 else "")
-            raise LLMError(f"Non-retryable {provider} API error {msg}.{hint}") from None
+            raise ProviderError(f"Non-retryable {provider} API error {msg}.{hint}", status=r.status_code) from None
         try:
             data = r.json()
         except ValueError:
@@ -765,6 +771,71 @@ class LLMClient:
             self.session_cost += cost
         return LLMResponse(content=content, model=request["model"], stop_reason=stop,
                            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+
+    def smoke_targets(self, all_providers: bool = False) -> list[tuple[str, str]]:
+        """(provider, model) pairs to smoke-test: one per provider used by the active profile's
+        roles (the first role's model), or every configured provider with ``all_providers``."""
+        seen: dict[str, str] = {}
+        for role in self.pcfg.get("roles", {}):
+            s = self.role_settings(role)
+            seen.setdefault(s["provider"], s["model"])
+        if all_providers:
+            for name, p in self.providers.items():
+                roles = p.get("roles") or {}
+                if name not in seen and roles:
+                    seen[name] = (roles.get("target") or next(iter(roles.values())))["model"]
+        return list(seen.items())
+
+    def smoke(self, provider: str, model: str) -> dict[str, Any]:
+        """One tiny, uncached call. Returns {provider, model, outcome, detail}; outcome is
+        OK | 402 | 429 | auth error | other. Counts against the quota like any request.
+        Nothing returned contains a key: details are redacted, and outcomes are fixed words."""
+        request: dict[str, Any] = {"provider": provider, "model": model, "system": "Reply with the word OK.",
+                                   "messages": [{"role": "user", "content": "ping"}], "tools": None,
+                                   "json_schema": None, "max_tokens": 64, "temperature": None}
+        kind = self.kind(provider)
+        if kind == "anthropic":
+            request.update(effort=None, fallbacks=False)
+        elif kind == "gemini":
+            request["thinking_level"] = None
+        else:
+            request["reasoning_effort"] = None
+        call = {"gemini": self._attempt_gemini, "anthropic": self._attempt_anthropic,
+                "openai_compatible": self._attempt_openai}[kind]
+        out: dict[str, Any] = {"provider": provider, "model": model}
+        guard = self.guard(model, provider)
+        try:
+            ticket = guard.before_request(estimate_tokens(request) + 64)
+        except QuotaExhausted as e:
+            return {**out, "outcome": "429", "detail": f"daily quota used up (local counter): {e.reason}"}
+        tokens = 0
+        try:
+            resp = call(request)
+            tokens = resp.input_tokens + resp.output_tokens
+            out.update(outcome="OK", detail=f"{resp.stop_reason}, {tokens} tokens")
+        except _Retryable as e:
+            status = e.status
+            if status == 429:
+                kind_429 = "daily quota" if e.daily else "rate limited"
+                out.update(outcome="429", detail=f"{kind_429}: {e}")
+            else:
+                out.update(outcome="other", detail=str(e))
+        except ProviderError as e:
+            if e.status == 402:
+                out.update(outcome="402", detail="plan not activated or no credits")
+            elif e.status in (401, 403):
+                out.update(outcome="auth error", detail=str(e))
+            else:
+                out.update(outcome="other", detail=str(e))
+        except LLMError as e:
+            msg = str(e)
+            out.update(outcome="auth error" if "is not set" in msg else "other", detail=msg)
+        except Exception as e:   # anything else (SDK quirks): report, never raise
+            out.update(outcome="other", detail=f"{type(e).__name__}: {e}")
+        finally:
+            guard.after_response(ticket, tokens)
+        out["detail"] = redact(out["detail"])[:300]
+        return out
 
     def list_models(self, provider: str | None = None) -> list[str]:
         """Model ids the configured key can access (one call to the provider's model list)."""

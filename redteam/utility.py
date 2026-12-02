@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from judge.analysis import load_judge_scores, run_judges
+from judge.analysis import load_judge_scores, release_key, run_judges, second_judge_scope
 from judge.judge import dimensions
 from judge.metrics import paired_effect
 from redteam.scoring import wilson
@@ -42,9 +42,12 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
 
     if not (rdir / "judge_scores.jsonl").exists():
         run_judges(base_out)
-    run_judges(def_out, out_name="judge_scores_defended.jsonl")
     cfg = load_yaml("judge.yaml")
-    key = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+    # The comparison uses the release judge only. With scope labeled_subset that is the main
+    # judge, so the defended run needs no second-judge calls.
+    subset_scope = not cfg["use_secondary"] or second_judge_scope(cfg) == "labeled_subset"
+    run_judges(def_out, out_name="judge_scores_defended.jsonl", secondary_ids=set() if subset_scope else None)
+    key = release_key(cfg)
     base_s = {r["id"]: r for r in load_judge_scores()}
     def_s = {r["id"]: r for r in load_judge_scores("judge_scores_defended.jsonl")}
     ids = [i for i in base_s if i in def_s]

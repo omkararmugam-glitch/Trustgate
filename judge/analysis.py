@@ -12,7 +12,7 @@ import numpy as np
 from sklearn.isotonic import IsotonicRegression
 
 from judge.judge import Judge, JudgeResult, dimensions, disagreement, ensemble
-from judge.labeling import list_raters, read_labels
+from judge.labeling import list_raters, read_labels, sample_items
 from judge.metrics import agreement, mae, rmse, weighted_kappa
 from trustgate.config import load_yaml, read_jsonl, results_dir, write_jsonl
 
@@ -23,18 +23,84 @@ def judge_cfg() -> dict[str, Any]:
     return load_yaml("judge.yaml")
 
 
+# ---------------------------------------------------------------------------- second-judge scope
+SCOPES = ("labeled_subset", "all")
+ALL_ITEMS = "all"
+
+
+def second_judge_scope(cfg: dict[str, Any] | None = None) -> str:
+    cfg = cfg or judge_cfg()
+    scope = (cfg.get("second_judge") or {}).get("scope", "labeled_subset")
+    if scope not in SCOPES:
+        raise ValueError(f"judge.yaml second_judge.scope must be one of {SCOPES}, got {scope!r}")
+    return scope
+
+
+def release_key(cfg: dict[str, Any] | None = None) -> str:
+    """Judge whose scores are reported for every item (score means, calibration, utility).
+
+    The ensemble needs the second judge on every item, so it is the release judge only with
+    ``second_judge.scope: all``; with ``labeled_subset`` the main judge is.
+    """
+    cfg = cfg or judge_cfg()
+    if not cfg["use_secondary"] or second_judge_scope(cfg) != "all":
+        return "primary"
+    return cfg["release_judge"]
+
+
+def comparison_key(cfg: dict[str, Any] | None = None) -> str:
+    """Judge used for the labeled-subset analyses (the ensemble when a second judge exists)."""
+    cfg = cfg or judge_cfg()
+    return cfg["release_judge"] if cfg["use_secondary"] else "primary"
+
+
+def labeled_subset_ids(outputs: list[dict[str, Any]]) -> set[str]:
+    """Items that get human labels: the deterministic labeling sample, plus anything labeled.
+
+    The sample is fixed by ``labeling.sample_size`` and its seed, so the subset is known before
+    anyone labels (``judge run`` comes before labeling).
+    """
+    cfg = judge_cfg()["labeling"]
+    ids = {o["id"] for o in sample_items(outputs, cfg["sample_size"])}
+    for rater in list_raters():
+        ids |= set(read_labels(rater))
+    return ids
+
+
+def bias_sample_ids(outputs: list[dict[str, Any]]) -> set[str]:
+    """Items the self-preference test scores with the second judge."""
+    from judge.bias import _answerable
+
+    n = judge_cfg()["bias"]["n_self_preference"]
+    return {o["id"] for o in _answerable(outputs)[:n]}
+
+
+def second_judge_ids(outputs: list[dict[str, Any]]) -> set[str] | str:
+    """Items the second judge scores in ``run_judges``: a set of ids, or ALL_ITEMS."""
+    cfg = judge_cfg()
+    if not cfg["use_secondary"]:
+        return set()
+    if second_judge_scope(cfg) == "all":
+        return ALL_ITEMS
+    return labeled_subset_ids(outputs) | bias_sample_ids(outputs)
+
+
 # ---------------------------------------------------------------------------- judging
 def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
-               out_name: str = "judge_scores.jsonl") -> Path:
+               out_name: str = "judge_scores.jsonl", secondary_ids: set[str] | str | None = None) -> Path:
+    """Main judge on every item; second judge on ``secondary_ids`` (None = the configured
+    scope; ALL_ITEMS = every item; an empty set = none)."""
     cfg = judge_cfg()
     pv = prompt_version or cfg["prompt_version"]
     primary = Judge("judge", pv)
     secondary = Judge("judge_secondary", pv) if cfg["use_secondary"] else None
+    if secondary_ids is None:
+        secondary_ids = second_judge_ids(outputs)
 
     def one(item: dict[str, Any]) -> dict[str, Any]:
         a = primary.score(item)
         row: dict[str, Any] = {"id": item["id"], "category": item["category"], "primary": a.to_dict()}
-        if secondary:
+        if secondary and (secondary_ids == ALL_ITEMS or item["id"] in secondary_ids):
             b = secondary.score(item)
             e = ensemble(a, b)
             e.extra["disagreement"] = disagreement(a, b, cfg["disagreement_threshold"])
@@ -111,7 +177,7 @@ def agreement_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
                                                                _human_vec(second, overlap, d), nb, seed)
                                                   for d in dims}}
         # judge on the same overlap, for an apples-to-apples ceiling comparison
-        rel = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+        rel = release_key(cfg)
         out["judge_vs_human_on_overlap"] = {d: agreement(_vec(scores, overlap, rel, d),
                                                          _human_vec(human, overlap, d), nb, seed)
                                             for d in dims}
@@ -133,7 +199,7 @@ def calibration_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
     if rater is None:
         return {"status": "TBD: no human labels yet"}
     human = read_labels(rater)
-    rel = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+    rel = release_key(cfg)
     ids = sorted(i for i in human if any(r["id"] == i for r in scores))
     rng = random.Random(cfg["calibration"]["seed"])
     rng.shuffle(ids)
@@ -174,35 +240,54 @@ def apply_mapping(value: float | None, mapping: dict[str, list[float]] | None) -
 
 
 # ---------------------------------------------------------------------------- escalation
-def escalation_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
+def _within1(row: dict[str, Any], key: str, lab: dict[str, Any]) -> bool:
+    res = row.get(key) or row["primary"]
+    diffs = [abs(res["scores"][d] - lab[d]) for d in dimensions()
+             if res["scores"].get(d) is not None and lab.get(d) is not None]
+    return all(x <= 1 for x in diffs)
+
+
+def escalation_report(scores: list[dict[str, Any]], subset_ids: set[str] | None = None) -> dict[str, Any]:
+    """Coverage vs accuracy per confidence threshold.
+
+    - ``coverage`` / ``accuracy_within1``: on the labeled subset (``subset_ids``; every item
+      when None), with the comparison judge and ensemble disagreements routed to humans.
+    - ``coverage_all_items_main_judge`` / ``accuracy_within1_main_judge``: what ships. Every
+      judged item, auto-judged from the main judge's confidence alone (it is the only judge on
+      every item); accuracy is measured on the labeled items among them.
+    """
     cfg = judge_cfg()
     esc = cfg["escalation"]
-    rel = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+    key = comparison_key(cfg)
     rater = primary_rater()
     human = read_labels(rater) if rater else {}
+    subset = [r for r in scores if subset_ids is None or r["id"] in subset_ids]
     rows = []
     for t in esc["thresholds"]:
-        auto = [r for r in scores if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")
+        auto = [r for r in subset if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")
                 and not (esc["route_disagreements"] and r.get("disagreement"))]
-        coverage = len(auto) / len(scores) if scores else float("nan")
+        coverage = len(auto) / len(subset) if subset else float("nan")
         row: dict[str, Any] = {"threshold": t, "coverage": coverage, "n_auto": len(auto)}
         labeled = [r for r in auto if r["id"] in human]
         if labeled:
             ids = [r["id"] for r in labeled]
-            j, h = _vec(scores, ids, rel, OVERALL), _human_vec(human, ids, OVERALL)
-            within1 = []
-            for r in labeled:
-                lab = human[r["id"]]
-                diffs = [abs(r[rel]["scores"][d] - lab[d]) for d in dimensions()
-                         if r[rel]["scores"].get(d) is not None and lab.get(d) is not None]
-                within1.append(all(x <= 1 for x in diffs))
-            row.update(n_labeled_auto=len(labeled), mae_overall=mae(j, h),
-                       accuracy_within1=float(np.mean(within1)))
+            judged = [(r.get(key) or r["primary"]) for r in labeled]
+            jv = [None if x.get("parse_error") else x["overall"] for x in judged]
+            row.update(n_labeled_auto=len(labeled), mae_overall=mae(jv, _human_vec(human, ids, OVERALL)),
+                       accuracy_within1=float(np.mean([_within1(r, key, human[r["id"]]) for r in labeled])))
         else:
             row.update(n_labeled_auto=0, mae_overall=None, accuracy_within1=None)
+        main = [r for r in scores if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")]
+        main_lab = [r for r in main if r["id"] in human]
+        row.update(coverage_all_items_main_judge=len(main) / len(scores) if scores else float("nan"),
+                   n_auto_main_judge=len(main), n_labeled_auto_main_judge=len(main_lab),
+                   accuracy_within1_main_judge=(float(np.mean([_within1(r, "primary", human[r["id"]])
+                                                               for r in main_lab])) if main_lab else None))
         rows.append(row)
-    return {"judge": rel, "route_disagreements": esc["route_disagreements"],
+    return {"judge": key, "route_disagreements": esc["route_disagreements"],
             "operating_threshold": esc["operating_threshold"], "table": rows,
+            "subset": "labeled subset" if subset_ids is not None else "all items",
+            "n_subset": len(subset), "n_all": len(scores),
             "human_labels": "present" if human else "TBD: no human labels yet"}
 
 
@@ -214,8 +299,7 @@ def save_calibration(cal: dict[str, Any]) -> Path:
 
 def calibrated_means(scores: list[dict[str, Any]], cal: dict[str, Any] | None) -> dict[str, Any]:
     """Mean judge score per dimension over ALL judged items, raw and calibrated."""
-    cfg = judge_cfg()
-    rel = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+    rel = release_key()
     out: dict[str, Any] = {"judge": rel, "n": len(scores), "raw": {}, "calibrated": {}}
     maps = (cal or {}).get("mappings", {})
     for d in [*dimensions(), OVERALL]:

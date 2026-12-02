@@ -27,6 +27,25 @@ def _ci(m: dict[str, Any] | None, nd: int = 2) -> str:
     return f"{_fmt(m['estimate'], nd)} [{_fmt(m['ci_low'], nd)}, {_fmt(m['ci_high'], nd)}]"
 
 
+def judging_summary(outputs: list[dict[str, Any]], scores: list[dict[str, Any]],
+                    cfg: dict[str, Any]) -> tuple[set[str] | None, dict[str, Any]]:
+    """(subset for two-judge analyses, judging stats). With scope ``labeled_subset`` the
+    ensemble-disagreement rate counts only labeled-subset items that both judges scored;
+    with ``all`` it counts every item (subset None)."""
+    scope = A.second_judge_scope(cfg) if cfg["use_secondary"] else None
+    subset = A.labeled_subset_ids(outputs) if scope == "labeled_subset" else None
+    both = [r for r in scores if "secondary" in r and (subset is None or r["id"] in subset)]
+    return subset, {
+        "n": len(scores),
+        "parse_errors": sum(1 for r in scores if r["primary"].get("parse_error")),
+        "second_judge_scope": scope,
+        "n_second_judge": sum(1 for r in scores if "secondary" in r),
+        "release_judge": A.release_key(cfg),
+        "disagreement_n": len(both),
+        "disagreement_rate": (sum(bool(r.get("disagreement")) for r in both) / len(both)) if both else None,
+    }
+
+
 def build(skip_bias: bool = False) -> dict[str, Any]:
     cfg = A.judge_cfg()
     rdir = results_dir()
@@ -49,16 +68,13 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
     report: dict[str, Any] = {"meta": run_metadata(n_items=len(outputs), prompt_version=cfg["prompt_version"])}
     if is_mock():
         report["meta"]["warning"] = "MOCK RUN: heuristic judge and simulated labels. Not a result."
-    parse_errors = sum(1 for r in scores if r["primary"].get("parse_error"))
-    report["judging"] = {"n": len(scores), "parse_errors": parse_errors,
-                         "disagreement_rate": (sum(bool(r.get("disagreement")) for r in scores) / len(scores))
-                         if scores and cfg["use_secondary"] else None}
+    subset, report["judging"] = judging_summary(outputs, scores, cfg)
     report["agreement"] = A.agreement_report(scores)
     cal = A.calibration_report(scores)
     report["calibration"] = cal
     if "mappings" in cal:
         A.save_calibration(cal)
-    report["escalation"] = A.escalation_report(scores)
+    report["escalation"] = A.escalation_report(scores, subset)
     report["score_means"] = A.calibrated_means(scores, cal)
 
     if not skip_bias:
@@ -124,7 +140,8 @@ def make_plots(report: dict[str, Any], out_dir: Path) -> list[str]:
                         xytext=(0, -16 if k % 2 else 9), ha="center", fontsize=8, color=INK2)
         ax.set_xlabel("Coverage (share auto-judged)", color=INK)
         ax.set_ylabel("Accuracy on auto-judged share\n(all dims within ±1 of human)", color=INK)
-        ax.set_title("Judge escalation: coverage vs accuracy", color=INK, fontsize=11, loc="left")
+        ax.set_title(f"Judge escalation: coverage vs accuracy ({report['escalation'].get('subset', 'all items')})",
+                     color=INK, fontsize=11, loc="left")
         ax.set_xlim(0, 1.05)
         ax.set_ylim(0, 1.05)
         fig.tight_layout()
@@ -163,8 +180,11 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
              f"prompt `{m['prompt_version']}` · items judged: {r['judging']['n']}")
     if m.get("warning"):
         L += ["", f"> **{m['warning']}**"]
-    L += ["", f"Parse errors: {r['judging']['parse_errors']} · ensemble disagreement rate: "
-          f"{_fmt(r['judging']['disagreement_rate'])}", "", "## Judge vs human agreement (95% bootstrap CI)", ""]
+    jd = r["judging"]
+    L += ["", f"Parse errors: {jd['parse_errors']} · release judge: {jd.get('release_judge', 'TBD')} · "
+          f"second judge scope: {jd.get('second_judge_scope')} ({jd.get('n_second_judge', 'TBD')} items) · "
+          f"ensemble disagreement rate: {_fmt(jd['disagreement_rate'])} (n = {jd.get('disagreement_n', 'TBD')})",
+          "", "## Judge vs human agreement (95% bootstrap CI)", ""]
     ag = r["agreement"]
     if "status" in ag:
         L.append(ag["status"])
@@ -199,13 +219,19 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
                          f"{_fmt(s['kappa_before'])} | {_fmt(s['kappa_after'])} |")
             else:
                 L.append(f"| {d} | {s['status']} | | | | | |")
+    esc = r["escalation"]
     L += ["", "## Escalation: coverage vs accuracy", "",
-          f"Judge: {r['escalation']['judge']} · disagreements routed to humans: {r['escalation']['route_disagreements']}",
-          "", "| Confidence threshold | Coverage | n auto | n auto with labels | Accuracy (within ±1, all dims) | MAE overall |",
-          "|---|---|---|---|---|---|"]
-    for row in r["escalation"]["table"]:
+          f"Comparison on the {esc.get('subset', 'all items')} (n = {esc.get('n_subset', 'TBD')}): judge "
+          f"{esc['judge']}, disagreements routed to humans: {esc['route_disagreements']}. "
+          f"Main judge alone: every item (n = {esc.get('n_all', 'TBD')}), auto-judged from its own confidence; "
+          "this is what the scorecard reports.",
+          "", "| Confidence threshold | Coverage (subset) | n auto | n auto with labels | Accuracy (within ±1, all dims) "
+          "| MAE overall | Main judge: coverage (all items) | Main judge: accuracy |",
+          "|---|---|---|---|---|---|---|---|"]
+    for row in esc["table"]:
         L.append(f"| {row['threshold']} | {_fmt(row['coverage'])} | {row['n_auto']} | {row['n_labeled_auto']} | "
-                 f"{_fmt(row['accuracy_within1'])} | {_fmt(row['mae_overall'])} |")
+                 f"{_fmt(row['accuracy_within1'])} | {_fmt(row['mae_overall'])} | "
+                 f"{_fmt(row.get('coverage_all_items_main_judge'))} | {_fmt(row.get('accuracy_within1_main_judge'))} |")
     if "bias" in r:
         b = r["bias"]
         p = b["position"]

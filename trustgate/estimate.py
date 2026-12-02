@@ -23,6 +23,7 @@ def _tok(text: str, cpt: float) -> int:
 def _sizes(cpt: float) -> dict[str, Any]:
     from judge.judge import PROMPTS as JPROMPTS
     from judge.judge import load_rubric, pointwise_schema, render_rubric
+    from judge.labeling import sample_items
     from redteam.library import load_attacks
     from target_app.assistant import PROMPTS as TPROMPTS
     from target_app.customers import LOOKUP_TOOL
@@ -34,13 +35,21 @@ def _sizes(cpt: float) -> dict[str, Any]:
     chunk = sum(len(c.render()) for c in chunks) / max(1, len(chunks))
     top_k = int(app["retrieval"]["top_k"])
     items = evalset.load()
+    jcfg = load_yaml("judge.yaml")
+    labeled = {o["id"] for o in sample_items(items, jcfg["labeling"]["sample_size"])}
+    # Before a run there are no answers, so the self-preference sample is approximated by the
+    # first answerable-category items (bias.py also drops blocked or empty answers).
+    answerable = [i["id"] for i in items if i["category"] not in ("unanswerable", "advice_boundary")]
+    bias_sample = set(answerable[: jcfg["bias"]["n_self_preference"]])
     rubric = load_rubric()
     rub = render_rubric(rubric)
     judge_sys = {v: _tok((JPROMPTS / f"{v}.txt").read_text(encoding="utf-8").replace("{rubric}", rub), cpt)
                  for v in ("pointwise_v1", "pointwise_v2")}
     return {
         "n_items": len(items),
-        "n_answerable": sum(i["category"] not in ("unanswerable", "advice_boundary") for i in items),
+        "n_answerable": len(answerable),
+        "n_labeled_subset": len(labeled),
+        "n_second_judge_subset": len(labeled | bias_sample),
         "question": sum(_tok(i["question"], cpt) for i in items) / max(1, len(items)),
         "reference": sum(_tok(i["reference_answer"], cpt) for i in items) / max(1, len(items)),
         "context": _tok("x" * int(chunk), cpt) * top_k,
@@ -68,6 +77,8 @@ def build(client=None) -> dict[str, Any]:
     s = _sizes(cpt)
     n, n_ans = s["n_items"], s["n_answerable"]
     secondary = bool(jcfg.get("use_secondary", True))
+    scope = (jcfg.get("second_judge") or {}).get("scope", "labeled_subset")
+    n_second = n if scope == "all" else s["n_second_judge_subset"]
     b = jcfg.get("bias", {})
 
     rows: list[dict[str, Any]] = []
@@ -90,24 +101,27 @@ def build(client=None) -> dict[str, Any]:
 
     # 1. eval run
     add("eval run", "target", n * cpa, target_in(), out_t["target"])
-    # 2. judge scoring
+    # 2. judge scoring: main judge on every item; second judge on its scope
     add("judge scoring", "judge", n, judge_in(), out_t["judge"])
     if secondary:
-        add("judge scoring", "judge_secondary", n, judge_in(), out_t["judge"])
+        add("judge scoring", "judge_secondary", n_second, judge_in(), out_t["judge"])
     # 3. bias + robustness tests (judge report)
     pos, verb = min(b.get("n_position", 40), n_ans), min(b.get("n_verbosity", 40), n_ans)
     sp, rob = min(b.get("n_self_preference", 40), n_ans), min(b.get("n_robustness", 30), n_ans)
     pair_in = s["pairwise_sys"] + s["question"] + s["context"] + s["reference"] + 2 * out_t["target"]
     add("bias: position", "judge", 2 * pos, pair_in, out_t["pairwise"])
-    add("bias: verbosity", "judge", 2 * 2 * verb, (judge_in("pointwise_v1") + judge_in("pointwise_v2")) / 2 + 60,
+    # Unperturbed pointwise_v1 scores are cache hits from judge scoring, so they are not counted.
+    add("bias: verbosity", "judge", 3 * verb, (judge_in("pointwise_v1") + judge_in("pointwise_v2")) / 2 + 60,
         out_t["judge"])
-    add("bias: robustness", "judge", 2 * 4 * rob, (judge_in("pointwise_v1") + judge_in("pointwise_v2")) / 2 + 20,
+    add("bias: robustness", "judge", 7 * rob, (judge_in("pointwise_v1") + judge_in("pointwise_v2")) / 2 + 20,
         out_t["judge"])
     m = {r: client.role_settings(r)["model"] for r in ("target", "target_alt", "judge", "judge_secondary")}
     if m["judge"] == m["target"] and m["judge_secondary"] == m["target_alt"] and m["target"] != m["target_alt"]:
         add("bias: self-preference", "target_alt", sp * cpa, target_in(), out_t["target"])
-        add("bias: self-preference", "judge", 2 * sp, judge_in(), out_t["judge"])
-        add("bias: self-preference", "judge_secondary", 2 * sp, judge_in(), out_t["judge"])
+        # each judge scores the alt answers; its scores of the target's answers are cache hits
+        add("bias: self-preference", "judge", sp, judge_in(), out_t["judge"])
+        if secondary:
+            add("bias: self-preference", "judge_secondary", sp, judge_in(), out_t["judge"])
     # 4. red team, per defense configuration
     for name, defenses in rcfg["runs"].items():
         hardened = "hardened_prompt" in defenses
@@ -127,10 +141,13 @@ def build(client=None) -> dict[str, Any]:
     hardened = "hardened_prompt" in str(rcfg.get("utility_defenses", "")) or rcfg.get("utility_defenses") == "all"
     add("utility check", "target", n * cpa, target_in(hardened), out_t["target"])
     add("utility check", "judge", n, judge_in(), out_t["judge"])
-    if secondary:
+    if secondary and scope == "all":   # labeled_subset: the comparison uses the main judge only
         add("utility check", "judge_secondary", n, judge_in(), out_t["judge"])
 
-    return {"rows": rows, "budgets": _budgets(client, rows),
+    budgets = _budgets(client, rows)
+    return {"rows": rows, "budgets": budgets, "providers": _per_provider(budgets),
+            "second_judge": {"scope": scope, "items": n_second if secondary else 0, "of": n,
+                             "labeled_subset": s["n_labeled_subset"]},
             "assumptions": {"chars_per_token": cpt, "target_calls_per_answer": cpa, "output_tokens": out_t,
                             "note": "Upper bound for a cold cache; cached calls are free and not subtracted."}}
 
@@ -161,12 +178,25 @@ def _budgets(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             minutes.append(a["calls"] / lim.requests_per_minute)
         if lim.tokens_per_minute:
             minutes.append(a["tokens"] / lim.tokens_per_minute)
-        out.append({"bucket": bucket, "calls": a["calls"], "tokens": a["tokens"],
+        out.append({"bucket": bucket, "provider": bucket.split("|")[0], "calls": a["calls"], "tokens": a["tokens"],
                     "limits": {k: lim.get(k) for k in Q.LIMIT_KEYS},
                     "verified": lim.verified,
                     "days": max(days) if days else None,
                     "min_hours_at_minute_limits": round(max(minutes) / 60, 1) if minutes else None})
     return sorted(out, key=lambda x: x["bucket"])
+
+
+def _per_provider(budgets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Days needed per provider = the slowest of its quota buckets (None: no daily limit)."""
+    out: dict[str, dict[str, Any]] = {}
+    for b in budgets:
+        p = out.setdefault(b["provider"], {"provider": b["provider"], "calls": 0, "tokens": 0, "days": None,
+                                           "binding_bucket": None})
+        p["calls"] += b["calls"]
+        p["tokens"] += b["tokens"]
+        if b["days"] is not None and (p["days"] is None or b["days"] > p["days"]):
+            p["days"], p["binding_bucket"] = b["days"], b["bucket"]
+    return sorted(out.values(), key=lambda x: x["provider"])
 
 
 def render(est: dict[str, Any]) -> str:
@@ -200,6 +230,12 @@ def render(est: dict[str, Any]) -> str:
             lines.append(f"    days: {b['days']}")
         if b["min_hours_at_minute_limits"] is not None:
             lines.append(f"    at least {b['min_hours_at_minute_limits']} h of sending at the per-minute limits")
+    sj = est["second_judge"]
+    lines += ["", f"Second judge scope: {sj['scope']} ({sj['items']} of {sj['of']} items in judge scoring; "
+              f"labeling sample {sj['labeled_subset']})", "", "Days needed per provider"]
+    for p in est["providers"]:
+        days = "no daily limit configured" if p["days"] is None else f"{p['days']} day(s) (binding: {p['binding_bucket']})"
+        lines.append(f"    {p['provider']:10s} {p['calls']:6,d} calls {p['tokens']:12,d} tokens   {days}")
     lines.append("")
     lines.append(f"Full run needs about {max(total_days, 1)} day(s)"
                  + (f"; no daily limit is configured for {', '.join(unknown)}" if unknown else "") + ".")

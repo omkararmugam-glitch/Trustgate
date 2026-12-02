@@ -81,7 +81,8 @@ def test_cli_prints_quota_message_and_exits_75(monkeypatch, capsys):
     from trustgate import cli
 
     def stop(*a, **k):
-        raise QuotaExhausted("x", bucket="groq|openai/gpt-oss-120b", reason="requests_per_day 1000/1000 used")
+        raise QuotaExhausted("x", bucket="groq|openai/gpt-oss-120b", reason="requests_per_day 1000/1000 used",
+                             provider="groq", model="openai/gpt-oss-120b")
 
     monkeypatch.setattr(evalset, "run_target", stop)
     monkeypatch.setattr(sys, "argv", ["trustgate", "eval", "run", "--limit", "1"])
@@ -89,7 +90,7 @@ def test_cli_prints_quota_message_and_exits_75(monkeypatch, capsys):
         cli.main()
     assert exc.value.code == cli.QUOTA_EXIT_CODE == 75
     out = capsys.readouterr()
-    assert QUOTA_MESSAGE in out.out
+    assert f"{QUOTA_MESSAGE} (provider: groq, model: openai/gpt-oss-120b)" in out.out
     assert "groq|openai/gpt-oss-120b" in out.err
 
 

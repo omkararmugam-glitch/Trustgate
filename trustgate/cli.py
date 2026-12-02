@@ -322,6 +322,20 @@ def models(provider: list[str] = typer.Option(None, "--provider", "-p",
         raise typer.Exit(1)
 
 
+@app.command()
+def smoke(all_providers: bool = typer.Option(False, "--all", help="Every provider in configs/models.yaml, "
+                                             "not only those the active profile's roles use.")) -> None:
+    """One tiny call per configured provider: prints provider, model and outcome (no keys)."""
+    from trustgate.llm_client import LLMClient, redact
+
+    client = LLMClient(mock=False)
+    results = [client.smoke(p, m) for p, m in client.smoke_targets(all_providers)]
+    for r in results:
+        typer.echo(redact(f"{r['provider']:10s} {r['model']:28s} {r['outcome']:10s} {r['detail']}"))
+    if any(r["outcome"] != "OK" for r in results):
+        raise typer.Exit(1)
+
+
 QUOTA_EXIT_CODE = 75   # EX_TEMPFAIL: try again later
 
 
@@ -333,8 +347,9 @@ def main() -> None:  # console_script target
     except QuotaExhausted as e:
         # Every completed call is already in the disk cache (written per call), so the rerun
         # resumes: it makes only the calls that are still missing.
-        typer.echo(QUOTA_MESSAGE)
-        typer.echo(f"  {e.bucket}: {e.reason}", err=True)
+        who = f" (provider: {e.provider}, model: {e.model})" if e.provider else ""
+        typer.echo(f"{QUOTA_MESSAGE}{who}")
+        typer.echo(f"  quota bucket {e.bucket}: {e.reason}", err=True)
         typer.echo("  progress: completed calls are saved in .cache/llm; daily counters in "
                    ".cache/quota_state.json", err=True)
         raise SystemExit(QUOTA_EXIT_CODE) from None

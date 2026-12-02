@@ -49,10 +49,13 @@ def collect() -> dict[str, Any]:
         for d in ("numerical_accuracy", "citation_correctness"):
             m[d] = cal.get(d) if cal.get(d) is not None else raw.get(d)
             m[f"{d}_is_calibrated"] = cal.get(d) is not None
+        # Auto-judge coverage is over ALL items, from the main judge's confidence alone: the
+        # main judge is the only judge that scores every item (second judge: labeled subset).
         op = judge_cfg["escalation"]["operating_threshold"]
         row = next((r for r in jr["escalation"]["table"] if r["threshold"] == op), None)
-        m["auto_judge_coverage"] = row["coverage"] if row else None
-        m["auto_judge_accuracy"] = row.get("accuracy_within1") if row else None
+        m["auto_judge_coverage"] = row.get("coverage_all_items_main_judge") if row else None
+        m["auto_judge_accuracy"] = row.get("accuracy_within1_main_judge") if row else None
+        m["auto_judge_basis"] = "main judge confidence, all items"
         m["auto_judge_operating_threshold"] = op
         sources["judge"] = f"{SOURCES['judge_report']} ({jr['meta']['mode']}, {jr['meta']['timestamp']})"
     if rt_release:

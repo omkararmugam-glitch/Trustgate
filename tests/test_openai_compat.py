@@ -184,9 +184,11 @@ def test_daily_429_stops_cleanly_and_blocks_further_calls(make):
         "message": "Rate limit reached for model on requests per day (RPD): Limit 1000, Used 1000"}})
     server = Server(daily)
     client = make(server)
-    with pytest.raises(QuotaExhausted, match="daily quota reached, rerun tomorrow to resume"):
+    with pytest.raises(QuotaExhausted, match="daily quota reached, rerun tomorrow to resume") as exc:
         ask(client)
-    with pytest.raises(QuotaExhausted):
+    assert "provider: alpha, model: a-model" in str(exc.value)
+    assert (exc.value.provider, exc.value.model) == ("alpha", "a-model")
+    with pytest.raises(QuotaExhausted, match="provider: alpha, model: a-model"):
         ask(client, text="another")              # no network: bucket is marked for the day
     assert len(server.requests) == 1 and make.sleeps == []
 
@@ -202,7 +204,7 @@ def test_configured_rpd_stops_before_network(make):
     client = make(server, cfg=config(rpd=2))
     ask(client, text="1")
     ask(client, text="2")
-    with pytest.raises(QuotaExhausted, match="requests_per_day 2/2"):
+    with pytest.raises(QuotaExhausted, match=r"provider: alpha, model: a-model; requests_per_day 2/2"):
         ask(client, text="3")
     assert len(server.requests) == 2
 

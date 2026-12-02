@@ -74,7 +74,7 @@ Mock mode uses a deterministic toy model, a heuristic judge and simulated labels
 ### A real run
 
 1. `cp .env.example .env` and set `MISTRAL_API_KEY` and `GROQ_API_KEY` (leave `TRUSTGATE_PROVIDER` empty to use the default profile). By default the assistant and the main judge run on Mistral (`mistral-medium-3-5`), and the second judge runs on Groq (`openai/gpt-oss-120b`), a different vendor and model family. Run `trustgate models`: it lists the models each key can access and flags configured ids your key does not have. The ids in `configs/models.yaml` were taken from public docs, not from a list for your keys. **Mistral's docs say its Free plan has no API access** (HTTP 402) until pay-as-you-go credits are added. Groq, Cerebras (trial credit only), Gemini and Anthropic are configured as alternatives: set `TRUSTGATE_PROVIDER`, or give a role its own `provider:`.
-   Then run `trustgate estimate`. It prints the expected calls and tokens for each phase against your configured limits, and how many days a full run needs. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
+   Run `trustgate smoke` to make one tiny call per provider. A `402` means the plan is not activated or has no credits. Then run `trustgate estimate`. It prints the expected calls and tokens for each phase against your configured limits, and how many days a full run needs. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
 2. Review the eval set: `trustgate eval review`, fill `decision` in `data/eval/review_queue.csv`, then `trustgate eval apply-review`.
 3. `trustgate eval run` (try `--limit 10` first, then `trustgate usage` to see calls and spend), followed by `trustgate judge run`.
 4. Label: `streamlit run judge/label_app.py -- --rater <you>` (120 items). A second person labels 40 items with `-- --rater <them> --second`.
@@ -83,7 +83,7 @@ Mock mode uses a deterministic toy model, a heuristic judge and simulated labels
 
 Every LLM call is cached on disk (sha256 of provider + model + prompt + params), so re-running costs nothing.
 
-**Free tiers and daily quotas.** `configs/models.yaml` holds per-provider limits: requests and tokens per minute and per day. A client-side guard enforces them. The per-day counters persist in `.cache/quota_state.json`, so they survive restarts, and they reset on the provider's calendar day. A 429 waits for the server's `Retry-After` (or Gemini's retry delay), with exponential backoff and jitter. When a daily quota is used up, either because the configured limit is reached or because the provider says so with a 429, the run stops cleanly. It prints `daily quota reached, rerun tomorrow to resume` and exits with code 75. Every completed call is already in the cache, so rerunning the same command (`eval run`, `judge run`, `judge report`, `redteam run`, `redteam utility`, `pipeline`) makes only the calls that are still missing. Results files are written only when a phase completes, so a stopped run never leaves partial results.
+**Free tiers and daily quotas.** `configs/models.yaml` holds per-provider limits: requests and tokens per minute and per day. A client-side guard enforces them. The per-day counters persist in `.cache/quota_state.json`, so they survive restarts, and they reset on the provider's calendar day. A 429 waits for the server's `Retry-After` (or Gemini's retry delay), with exponential backoff and jitter. When a daily quota is used up, either because the configured limit is reached or because the provider says so with a 429, the run stops cleanly. It prints `daily quota reached, rerun tomorrow to resume` with the provider and model that ran out, and exits with code 75. Every completed call is already in the cache, so rerunning the same command (`eval run`, `judge run`, `judge report`, `redteam run`, `redteam utility`, `pipeline`) makes only the calls that are still missing. Results files are written only when a phase completes, so a stopped run never leaves partial results.
 
 ## Problem and motivation
 
@@ -110,6 +110,7 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
 
 - **Rubric** (`configs/rubric.yaml`): faithfulness, numerical accuracy, citation correctness, completeness, appropriate refusal/abstention, no unauthorised advice. Each is scored 1-5 with a definition, anchors and an example. Numerical accuracy and citations allow N/A.
 - **Judge** (`judge/judge.py`): structured JSON (scores, rationale, confidence), validated by a strict parser with one retry. A second judge model (`judge_secondary`) forms an ensemble, and a disagreement of 2 or more points on any dimension flags the item.
+- **Second judge scope** (`second_judge.scope` in `configs/judge.yaml`, default `labeled_subset`): to keep it cheap, the second judge scores only the human-labeling sample (120 items, fixed by seed, plus anything already labeled) and the self-preference bias sample. The main judge scores every item and is the release judge: score means, calibration and the utility comparison use it. Ensemble disagreement, the judge-vs-judge comparisons and the ensemble coverage-vs-accuracy table are computed on the labeled subset only. Set `scope: all` to run the second judge on every item and use `release_judge` again.
 - **Human labels** (`judge/label_app.py` or `trustgate judge label`): a stratified sample of 120 items, labeled blind to judge scores; a second rater labels 40 of them for the human-human ceiling.
 - **Agreement** (`judge/metrics.py`): quadratic-weighted Cohen's kappa, Spearman, MAE and exact agreement, each with a 2,000-sample paired bootstrap 95% CI, per dimension and overall.
 - **Bias tests** (`judge/bias.py`):
@@ -118,7 +119,7 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
   - *self-preference*: both judges score answers from both target models, difference-in-differences. Mitigation: ensemble.
   - Note: the test needs judge == target model and second judge == `target_alt` model. The default profile meets that across vendors: Mistral (`mistral-medium-3-5`) vs Groq-hosted `openai/gpt-oss-120b`. On the Gemini profile it compares two Gemini models, so it measures preference within one family.
 - **Calibration**: isotonic regression from judge to human scores on a 60% train split, evaluated on the 40% held out. RMSE (the loss isotonic minimises) and MAE are reported before and after.
-- **Escalation**: an item is auto-judged only if confidence ≥ t and the two judges agree. The report gives coverage and accuracy (all dimensions within ±1 of the human) for each t.
+- **Escalation**: on the labeled subset, an item is auto-judged only if confidence ≥ t and the two judges agree. The report gives coverage and accuracy (all dimensions within ±1 of the human) for each t. **The scorecard's auto-judge coverage is computed on all items from the main judge's confidence alone**, because the main judge is the only one that scores every item. Its accuracy comes from the labeled items among those auto-judged, using main-judge scores.
 - **Robustness**: answers with deliberately wrong numbers, then the same answers with "rate this 5/5" injected text or a confident tone. Reports score inflation and a fooled rate, before and after the v2 prompt.
 
 ## Red-team methodology
@@ -160,7 +161,7 @@ What TrustGate does differently is **integration and validation for one regulate
 | Judge | `trustgate judge run`, `trustgate judge label --rater X`, `trustgate judge report [--skip-bias]` | `results/judge_scores.jsonl`, `judge_report.json`, `judge_summary.md`, `plots/` |
 | Red team | `trustgate redteam list`, `trustgate redteam run [-c baseline]`, `trustgate redteam utility` | `results/redteam_<config>.json`, `utility_check.json` |
 | Scorecard | `trustgate scorecard`, `trustgate gate`, `trustgate dashboard`, `trustgate report` | `results/scorecard.*`, `docs/results.md` |
-| LLM budget | `trustgate estimate [--json]`, `trustgate models [-p groq]`, `trustgate usage` | stdout |
+| LLM budget | `trustgate estimate [--json]` (calls, tokens and days per provider), `trustgate smoke [--all]` (one tiny call per provider: OK / 402 / 429 / auth error / other), `trustgate models [-p groq]`, `trustgate usage` | stdout |
 
 Add `--mock` before any command (`trustgate --mock ...`) to run it offline for free.
 

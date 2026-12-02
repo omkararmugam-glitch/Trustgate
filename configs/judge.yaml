@@ -1,7 +1,15 @@
 # Judge module settings.
 prompt_version: pointwise_v1     # baseline prompt; pointwise_v2 is the bias-mitigated prompt
 use_secondary: true              # second judge model (judge_secondary role) for the ensemble
-release_judge: ensemble          # which judge the scorecard uses: primary | ensemble
+release_judge: ensemble          # with second_judge.scope=all: primary | ensemble for release scores
+second_judge:
+  # labeled_subset (default): the second judge scores only the human-labeling sample (plus any
+  #   labeled item) and the self-preference bias sample. The main judge scores every item and
+  #   is the release judge. Ensemble disagreement, judge comparisons and the coverage-vs-accuracy
+  #   table are computed on the labeled subset; scorecard auto-judge coverage is computed on all
+  #   items from the main judge's confidence alone.
+  # all: the second judge scores every item and release_judge above applies.
+  scope: labeled_subset
 disagreement_threshold: 2        # any dimension differing by >= this flags disagreement
 
 labeling:

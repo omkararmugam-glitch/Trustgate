@@ -55,8 +55,9 @@ def headline(g: dict[str, Any]) -> dict[str, str]:
     rel_judge = None
     kappa = hh = None
     if j and "judge_vs_human" in j["agreement"]:
-        cfg = load_yaml("judge.yaml")
-        rel_judge = cfg["release_judge"] if cfg["use_secondary"] else "primary"
+        from judge.analysis import release_key
+
+        rel_judge = release_key()
         kappa = j["agreement"]["judge_vs_human"][rel_judge]["overall"]["weighted_kappa"]
         hh_block = j["agreement"].get("human_vs_human", {})
         hh = hh_block.get("by_dimension", {}).get("overall", {}).get("weighted_kappa")
@@ -150,9 +151,16 @@ def results_md(g: dict[str, Any]) -> str:
             for d, s in cal["by_dimension"].items():
                 if "rmse_before" in s:
                     L.append(f"| {d} | {_n(s['rmse_before'])} | {_n(s['rmse_after'])} | {_n(s['mae_before'])} | {_n(s['mae_after'])} |")
-        L += ["", "### Coverage vs accuracy", "", "| Threshold | Coverage | Accuracy (±1, all dims) |", "|---|---|---|"]
-        for row in j["escalation"]["table"]:
-            L.append(f"| {row['threshold']} | {_n(row['coverage'], True)} | {_n(row.get('accuracy_within1'), True)} |")
+        esc = j["escalation"]
+        L += ["", "### Coverage vs accuracy", "",
+              f"Ensemble columns: {esc.get('subset', 'all items')} only. Main-judge columns: all items, "
+              "auto-judged from the main judge's confidence alone (what the scorecard reports).", "",
+              "| Threshold | Coverage (ensemble) | Accuracy (ensemble, ±1, all dims) | Coverage (main judge, all items) "
+              "| Accuracy (main judge) |", "|---|---|---|---|---|"]
+        for row in esc["table"]:
+            L.append(f"| {row['threshold']} | {_n(row['coverage'], True)} | {_n(row.get('accuracy_within1'), True)} | "
+                     f"{_n(row.get('coverage_all_items_main_judge'), True)} | "
+                     f"{_n(row.get('accuracy_within1_main_judge'), True)} |")
         if "bias" in j:
             b = j["bias"]
             v1, v2 = b["verbosity"]["pointwise_v1"], b["verbosity"]["pointwise_v2"]
