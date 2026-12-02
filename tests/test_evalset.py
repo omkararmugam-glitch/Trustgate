@@ -32,7 +32,8 @@ def test_flagger_catches_bad_items():
 
 
 def test_review_roundtrip(tmp_path):
-    items = evalset.load()[:3]
+    # Independent of the real set's review state: export_review only exports unreviewed items.
+    items = [{**i, "reviewed": False} for i in evalset.load()[:3]]
     path = tmp_path / "eval.jsonl"
     write_jsonl(path, items)
     review = evalset.export_review(items, tmp_path / "q.csv")
