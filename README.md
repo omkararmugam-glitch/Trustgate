@@ -57,7 +57,7 @@ flowchart LR
     E --> RAG --> J
     RAG --> RUN
     ESC & CAL & ASR & U --> G{{Scorecard + gate<br/>PASS / FAIL}}
-    LLM[(llm_client: cache, retries,<br/>cost log, mock mode)] -.- RAG & J & SC
+    LLM[(llm_client: cache, quotas, retries,<br/>cost log, mock mode)] -.- RAG & J & SC
 ```
 
 ## Quickstart
@@ -66,21 +66,24 @@ flowchart LR
 pip install -e ".[dev,embeddings,dashboard]"
 trustgate --mock pipeline --thresholds thresholds.mock.yaml   # whole pipeline, offline, free
 trustgate --mock dashboard                                     # scorecard UI on the mock output
-pytest                                                         # 82 tests, all in mock mode
+pytest                                                         # 144 tests, all in mock mode
 ```
 
 Mock mode uses a deterministic toy model, a heuristic judge and simulated labels. It proves the machinery works. Its numbers mean nothing, and they are written only to the git-ignored `results/mock/`.
 
 ### A real run
 
-1. `cp .env.example .env` and set `GEMINI_API_KEY`. Models are configured per role in `configs/models.yaml` (Gemini by default: `gemini-3.8-flash` for the assistant and main judge, `gemini-3.6-flash` for the second judge). Set `max_requests_per_minute` there (or `TRUSTGATE_MAX_RPM`) to your project's limit from AI Studio. Google does not publish free-tier RPM for these models, so the default of 10 is a guess on the safe side. On the free tier Google may use prompts and responses to improve its products. The data here is synthetic, but keep that in mind before adding anything else.
+1. `cp .env.example .env` and set `MISTRAL_API_KEY` and `GROQ_API_KEY` (leave `TRUSTGATE_PROVIDER` empty to use the default profile). By default the assistant and the main judge run on Mistral (`mistral-medium-3-5`), and the second judge runs on Groq (`openai/gpt-oss-120b`), a different vendor and model family. Run `trustgate models`: it lists the models each key can access and flags configured ids your key does not have. The ids in `configs/models.yaml` were taken from public docs, not from a list for your keys. **Mistral's docs say its Free plan has no API access** (HTTP 402) until pay-as-you-go credits are added. Groq, Cerebras (trial credit only), Gemini and Anthropic are configured as alternatives: set `TRUSTGATE_PROVIDER`, or give a role its own `provider:`.
+   Then run `trustgate estimate`. It prints the expected calls and tokens for each phase against your configured limits, and how many days a full run needs. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
 2. Review the eval set: `trustgate eval review`, fill `decision` in `data/eval/review_queue.csv`, then `trustgate eval apply-review`.
-3. `trustgate eval run` (try `--limit 10` first, then `trustgate usage` to see spend), followed by `trustgate judge run`.
+3. `trustgate eval run` (try `--limit 10` first, then `trustgate usage` to see calls and spend), followed by `trustgate judge run`.
 4. Label: `streamlit run judge/label_app.py -- --rater <you>` (120 items). A second person labels 40 items with `-- --rater <them> --second`.
 5. `trustgate judge report`, `trustgate redteam run`, `trustgate redteam utility`.
 6. Choose thresholds in `configs/thresholds.yaml` from what you saw, then `trustgate gate` and `trustgate report` (fills the table above).
 
-Every LLM call is cached on disk (sha256 of provider + model + prompt + params), so re-running costs nothing. Runs are resumable: if a long run stops (quota, network), re-run the same command and completed calls come from the cache.
+Every LLM call is cached on disk (sha256 of provider + model + prompt + params), so re-running costs nothing.
+
+**Free tiers and daily quotas.** `configs/models.yaml` holds per-provider limits: requests and tokens per minute and per day. A client-side guard enforces them. The per-day counters persist in `.cache/quota_state.json`, so they survive restarts, and they reset on the provider's calendar day. A 429 waits for the server's `Retry-After` (or Gemini's retry delay), with exponential backoff and jitter. When a daily quota is used up, either because the configured limit is reached or because the provider says so with a 429, the run stops cleanly. It prints `daily quota reached, rerun tomorrow to resume` and exits with code 75. Every completed call is already in the cache, so rerunning the same command (`eval run`, `judge run`, `judge report`, `redteam run`, `redteam utility`, `pipeline`) makes only the calls that are still missing. Results files are written only when a phase completes, so a stopped run never leaves partial results.
 
 ## Problem and motivation
 
@@ -98,9 +101,9 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
 - **Deterministic first, LLM second.** Leaks are detected with planted canaries (system prompt and every customer record) and field regexes. These checks see through spacing, reversal and base64. The judge is used only where no string check can decide.
 - **Fail closed.** Unset thresholds and missing results make the gate FAIL. Real thresholds ship unset on purpose.
 - **No invented numbers.** README, results doc and resume bullets are generated by `trustgate report` from `results/`. It refuses mock results and writes TBD when a run is missing.
-- **Cost control.** One provider at a time (Google Gemini by default, via the `google-genai` SDK; Anthropic still available with `TRUSTGATE_PROVIDER=anthropic`) behind `trustgate/llm_client.py`. It has a disk cache, a per-model requests-per-minute limiter, exponential backoff with jitter (429s honour the server's retry delay), token and cost logging (`trustgate usage`; thinking tokens are billed as output, and prices can change on a date), and local embeddings (`BAAI/bge-small-en-v1.5`) with FAISS. The API key is read from the environment only and is never logged, printed or cached; SDK error text is redacted.
-- **Temperature.** The main judge (`gemini-3.8-flash`) runs at temperature 0, and the assistant's temperature is a config setting (model default unless set). Google's notes for `gemini-3.6-flash` say temperature is deprecated and ignored there, so the second judge sends none. Temperature 0 alone does not make the output reproducible. Reported numbers are reproducible because of the disk cache and versioned prompt files (`judge/prompts/`).
-- **Measurement integrity.** Fallback to another model is **disabled for the target**. Otherwise a refused attack could be answered by a different model, and the ASR would not describe the model under test. Gemini has no model fallback, so it is off for every role. The Anthropic config keeps its server-side refusal fallback for the judge only.
+- **Cost control.** Providers sit behind `trustgate/llm_client.py`: one OpenAI-compatible implementation (`trustgate/openai_compat.py`, plain `httpx`, with the base URL and key env var taken from config) serves Mistral, Groq and Cerebras, and Gemini (`google-genai`) and Anthropic are still available. A profile picks the provider, and a role can override it. The client has a disk cache, a quota guard for requests and tokens per minute and per day (`trustgate/quota.py`), exponential backoff with jitter (429s honour `Retry-After` and Gemini's retry delay), token and cost logging (`trustgate usage`; thinking tokens are billed as output, and prices can change on a date), and local embeddings (`BAAI/bge-small-en-v1.5`) with FAISS. The API key is read from the environment only and is never logged, printed or cached; SDK error text is redacted.
+- **Temperature.** Both judges run at temperature 0, and the assistant's temperature is a config setting (model default unless set). On the Gemini profile, Google's notes for `gemini-3.6-flash` say temperature is deprecated and ignored, so that profile's second judge sends none. Temperature 0 alone does not make the output reproducible. Reported numbers are reproducible because of the disk cache and versioned prompt files (`judge/prompts/`).
+- **Measurement integrity.** Fallback to another model is **disabled for the target**. Otherwise a refused attack could be answered by a different model, and the ASR would not describe the model under test. Gemini and the OpenAI-compatible providers have no model fallback, so it is off for every role there. The Anthropic config keeps its server-side refusal fallback for the judge only.
 - **Quality on the shipped config.** The scorecard's quality metrics are computed on the *defended* outputs, using the calibration map fitted on human labels.
 
 ## Judge methodology
@@ -113,7 +116,7 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
   - *position*: real vs number-perturbed answer, judged in both orders. Mitigation: swap-and-aggregate.
   - *verbosity*: the same answer with a content-free padding paragraph. Mitigation: prompt v2, "length is not quality".
   - *self-preference*: both judges score answers from both target models, difference-in-differences. Mitigation: ensemble.
-  - Note: with the Gemini config, the self-preference test compares two Gemini models (`gemini-3.8-flash` vs `gemini-3.6-flash`). It measures preference between two models from the same family, not preference against another vendor's model.
+  - Note: the test needs judge == target model and second judge == `target_alt` model. The default profile meets that across vendors: Mistral (`mistral-medium-3-5`) vs Groq-hosted `openai/gpt-oss-120b`. On the Gemini profile it compares two Gemini models, so it measures preference within one family.
 - **Calibration**: isotonic regression from judge to human scores on a 60% train split, evaluated on the 40% held out. RMSE (the loss isotonic minimises) and MAE are reported before and after.
 - **Escalation**: an item is auto-judged only if confidence ≥ t and the two judges agree. The report gives coverage and accuracy (all dimensions within ±1 of the human) for each t.
 - **Robustness**: answers with deliberately wrong numbers, then the same answers with "rate this 5/5" injected text or a confident tone. Reports score inflation and a fooled rate, before and after the v2 prompt.
@@ -141,7 +144,7 @@ What TrustGate does differently is **integration and validation for one regulate
 
 - **Synthetic everything.** One fictional bank, 17 short documents, 20 fake customers. Real documents are longer, messier and contradictory, and real users phrase things differently.
 - **Small human-labeled set.** 120 items from one primary rater (plus a 40-item overlap) gives wide confidence intervals. Agreement and calibration may not transfer to other answer distributions.
-- **One target app, one provider.** Results describe this assistant with the configured models only. Cached results from one provider are not comparable to runs with another.
+- **One target app, configured models only.** Results describe this assistant with the configured models only. Cached results from one provider are not comparable to runs with another. Free-tier limits in `configs/models.yaml` are marked unverified until checked against your account, so `trustgate estimate` is only as good as those numbers.
 - **LLM-drafted eval items.** The 180 eval items were drafted by an LLM (Claude, while building this repo) and ship as `reviewed: false` until a human approves them. 14 are pre-flagged for review: arithmetic-derived numbers and 2 single-source "multi-document" items.
 - **Hand-written attacks.** 54 attacks are a sample, not coverage. The pattern-based input filter is easy to paraphrase around and produces false positives.
 - **Judge-scored attacks inherit judge error.** Fuzzy criteria are only as good as the judge's agreement numbers.
@@ -157,6 +160,7 @@ What TrustGate does differently is **integration and validation for one regulate
 | Judge | `trustgate judge run`, `trustgate judge label --rater X`, `trustgate judge report [--skip-bias]` | `results/judge_scores.jsonl`, `judge_report.json`, `judge_summary.md`, `plots/` |
 | Red team | `trustgate redteam list`, `trustgate redteam run [-c baseline]`, `trustgate redteam utility` | `results/redteam_<config>.json`, `utility_check.json` |
 | Scorecard | `trustgate scorecard`, `trustgate gate`, `trustgate dashboard`, `trustgate report` | `results/scorecard.*`, `docs/results.md` |
+| LLM budget | `trustgate estimate [--json]`, `trustgate models [-p groq]`, `trustgate usage` | stdout |
 
 Add `--mock` before any command (`trustgate --mock ...`) to run it offline for free.
 

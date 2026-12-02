@@ -1,14 +1,151 @@
-# One provider at a time: `provider` below, or env TRUSTGATE_PROVIDER (gemini | anthropic).
-# Each provider has its own roles, pricing and rate limit, so switching back is one env var.
+# Active profile: `provider` below, or env TRUSTGATE_PROVIDER (mistral | groq | cerebras |
+# gemini | anthropic). An empty TRUSTGATE_PROVIDER means "use this file".
+# Each provider has a `kind` (gemini | anthropic | openai_compatible), its own pricing, limits
+# and roles. A role may set `provider:` to run on another provider; that provider's
+# connection, limits and pricing are used for it.
 # Override a single role's model with env TRUSTGATE_MODEL_<ROLE> (e.g. TRUSTGATE_MODEL_JUDGE).
-provider: gemini
+#
+# Limits: each number is either plain or {value: N, verified: "..."}. "unverified" means
+# nobody has checked it against this account. Sources are noted next to each block. Check
+# your real limits in each provider's console and update `verified` with the date. Requests
+# and tokens per day are counted in .cache/quota_state.json (survives restarts, resets on the
+# provider's calendar day in `daily_reset_tz`). `scope: model` = limits per model;
+# `scope: provider` = one shared budget for the key.
+#
+# MODEL IDS: chosen from the providers' public docs on 2026-12-02, NOT from a model list for
+# your keys (no Mistral / Groq / Cerebras key was set). Run `trustgate models` once the keys
+# are in .env; it lists what your keys can access and flags configured ids that are missing.
+provider: mistral
 
 providers:
+  # -------------------------------------------------------------------------- Mistral
+  mistral:
+    kind: openai_compatible
+    base_url: https://api.mistral.ai/v1      # Mistral's native chat API (OpenAI-shaped). Their
+                                             # /openai/v1 endpoint is "public preview".
+    api_key_env: MISTRAL_API_KEY
+    json_schema_strict: false
+    # Mistral's docs (2026-12-02) say the Free plan has "no API usage": API calls return HTTP
+    # 402 until pay-as-you-go credits or a paid plan are enabled. Per-model limits are only
+    # shown in the admin panel (admin.mistral.ai/plateforme/limits). Nothing below is published.
+    limits:
+      scope: provider
+      daily_reset_tz: UTC
+      default:
+        requests_per_minute: { value: 30, verified: "unverified: conservative default, not published" }
+        requests_per_day: { value: null, verified: "unverified: not published" }
+        tokens_per_minute: { value: null, verified: "unverified: not published" }
+        tokens_per_day: { value: null, verified: "unverified: not published" }
+    pricing_per_mtok: {}     # unverified: not configured; usage log shows $0 for Mistral calls
+    # target and judge share one model so the self-preference test applies (it needs
+    # judge == target and judge_secondary == target_alt).
+    roles:
+      target:                  # the assistant under test
+        model: mistral-medium-3-5        # unverified id (docs: Mistral Medium 3.5)
+        temperature: null
+        max_tokens: 4000
+        fallbacks: false                 # never: a refused attack must not be re-answered by another model
+      target_alt:              # second answer source, only for the self-preference test
+        provider: groq
+        model: openai/gpt-oss-120b
+        reasoning_effort: low
+        temperature: null
+        max_tokens: 4000
+        fallbacks: false
+      judge:
+        model: mistral-medium-3-5
+        temperature: 0
+        max_tokens: 4000
+        fallbacks: false
+      judge_secondary:         # ensemble member: different vendor and model family
+        provider: groq
+        model: openai/gpt-oss-120b
+        reasoning_effort: medium
+        temperature: 0
+        max_tokens: 4000
+        fallbacks: false
+      generator:
+        model: mistral-medium-3-5
+        temperature: null
+        max_tokens: 16000
+        fallbacks: false
+
+  # -------------------------------------------------------------------------- Groq
+  groq:
+    kind: openai_compatible
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    json_schema_strict: false   # gpt-oss supports strict; false = best effort for every model
+    # Source: console.groq.com/docs/rate-limits, read 2026-12-02. The page did not make clear
+    # whether this table is the Free or Developer plan. Your org's real values:
+    # console.groq.com/settings/limits. Groq also sends retry-after on 429s (honoured).
+    limits:
+      scope: model
+      daily_reset_tz: UTC              # unverified
+      default:
+        requests_per_minute: { value: 30, verified: unverified }
+        requests_per_day: { value: 1000, verified: unverified }
+        tokens_per_minute: { value: 8000, verified: unverified }
+        tokens_per_day: { value: 200000, verified: unverified }
+      per_model:
+        openai/gpt-oss-120b:
+          requests_per_minute: { value: 30, verified: "unverified: docs table 2026-12-02" }
+          requests_per_day: { value: 1000, verified: "unverified: docs table 2026-12-02" }
+          tokens_per_minute: { value: 8000, verified: "unverified: docs table 2026-12-02" }
+          tokens_per_day: { value: 200000, verified: "unverified: docs table 2026-12-02" }
+        openai/gpt-oss-20b:
+          requests_per_minute: { value: 30, verified: "unverified: docs table 2026-12-02" }
+          requests_per_day: { value: 1000, verified: "unverified: docs table 2026-12-02" }
+          tokens_per_minute: { value: 8000, verified: "unverified: docs table 2026-12-02" }
+          tokens_per_day: { value: 200000, verified: "unverified: docs table 2026-12-02" }
+    pricing_per_mtok: {}     # unverified: not configured
+    roles:
+      target: { model: openai/gpt-oss-120b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
+      target_alt: { model: openai/gpt-oss-20b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
+      judge: { model: openai/gpt-oss-120b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false }
+      judge_secondary: { model: openai/gpt-oss-20b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false }
+      generator: { model: openai/gpt-oss-120b, reasoning_effort: medium, temperature: null, max_tokens: 16000, fallbacks: false }
+
+  # -------------------------------------------------------------------------- Cerebras
+  cerebras:
+    kind: openai_compatible
+    base_url: https://api.cerebras.ai/v1     # inferred from the docs' curl example
+    api_key_env: CEREBRAS_API_KEY
+    max_tokens_field: max_completion_tokens
+    json_schema_strict: false
+    # Source: inference-docs.cerebras.ai/support/rate-limits, read 2026-12-02. Cerebras has no
+    # permanent free tier: a $5 trial credit that expires after 30 days. Limits are a token
+    # bucket per organization; requests-per-day is not published.
+    limits:
+      scope: model
+      daily_reset_tz: UTC              # unverified
+      default:
+        requests_per_minute: { value: 5, verified: unverified }
+      per_model:
+        gpt-oss-120b:
+          requests_per_minute: { value: 5, verified: "unverified: docs 2026-12-02 (Free Trial)" }
+          tokens_per_minute: { value: 30000, verified: "unverified: docs 2026-12-02 (uncached TPM)" }
+          tokens_per_day: { value: 1000000, verified: "unverified: docs 2026-12-02 (Free Trial)" }
+        qwen-3.8-27b:
+          requests_per_minute: { value: 300, verified: "unverified: docs 2026-12-02 (Free Trial)" }
+          tokens_per_minute: { value: 150000, verified: "unverified: docs 2026-12-02 (uncached TPM)" }
+    pricing_per_mtok:
+      gpt-oss-120b: { verified: "unverified: docs 2026-12-02", input: 0.35, output: 0.75 }
+      qwen-3.8-27b: { verified: "unverified: docs 2026-12-02", input: 0.99, output: 1.49 }
+    roles:
+      target: { model: gpt-oss-120b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
+      target_alt: { model: qwen-3.8-27b, temperature: null, max_tokens: 4000, fallbacks: false }
+      judge: { model: gpt-oss-120b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false }
+      judge_secondary: { model: qwen-3.8-27b, temperature: 0, max_tokens: 4000, fallbacks: false }
+      generator: { model: gpt-oss-120b, reasoning_effort: medium, temperature: null, max_tokens: 16000, fallbacks: false }
+
+  # -------------------------------------------------------------------------- Gemini
   gemini:
+    kind: gemini
+    api_key_env: GEMINI_API_KEY
     # Model ids were picked from `client.models.list()` run against the project's key on
     # 2026-12-02 (both are listed there and marked Stable on the models page). Deprecated ids
-    # (gemini-2.5-flash, gemini-2.5-pro) and "-latest" aliases (hot-swapped on release) are
-    # avoided so results stay attributable to one model.
+    # and "-latest" aliases are avoided so results stay attributable to one model.
     #
     # USD per 1M tokens, Standard (paid) tier, text. Used for cost logging only. On the free
     # tier you are not billed, so logged cost is the list price the run *would* cost.
@@ -25,70 +162,44 @@ providers:
         periods:
           - { input: 0.75, output: 3.75 }                    # through 2026-12-31
           - { from: "2027-01-01", input: 1.50, output: 7.50 }
-
-    # Client-side limiter (per model, sliding 60 s window). Google does not publish free-tier
-    # RPM for these models (rate-limits page: "View your active rate limits in AI Studio"),
-    # so 10 is a conservative default, not a verified quota. Set it from AI Studio, or with
-    # env TRUSTGATE_MAX_RPM. Retries count as requests. Cache hits do not.
-    rate_limit:
-      max_requests_per_minute: 10
-      per_model: {}            # e.g. { gemini-3.6-flash: 5 }
-
-    # temperature: sent only when not null.
-    #   - gemini-3.8-flash: judge uses 0 as requested.
-    #   - gemini-3.6-flash: Google's 3.6 notes say temperature is "deprecated and ignored" and
-    #     future generations return HTTP 400, so it is left null there (sending 0 would look
-    #     like a control that does nothing).
-    # Reproducibility of reported numbers comes from the on-disk cache and versioned prompts.
-    #
-    # thinking_level: gemini-3.8-flash accepts low | medium | high ("minimal" errors);
-    # gemini-3.6-flash accepts minimal | low | medium | high (default medium).
-    #
-    # fallbacks: no model fallback on Gemini. It must stay false for the target: a refused
-    # attack silently re-answered by another model would make the red-team ASR wrong.
+    # Free tier. Google does not publish free-tier RPM for these models. The 20 requests/day
+    # for gemini-3.8-flash is what Google's own 429 reported for this key on 2026-12-02.
+    limits:
+      scope: model
+      daily_reset_tz: America/Los_Angeles   # unverified: Google quotas reset at midnight Pacific
+      default:
+        requests_per_minute: { value: 10, verified: "unverified: conservative default" }
+      per_model:
+        gemini-3.8-flash:
+          requests_per_minute: { value: 10, verified: "unverified: conservative default" }
+          requests_per_day: { value: 20, verified: "2026-12-02: Google 429 for this key (free tier)" }
+        gemini-3.6-flash:
+          requests_per_minute: { value: 10, verified: "unverified: conservative default" }
+          requests_per_day: { value: null, verified: "unverified: not published" }
+    # temperature: sent only when not null. gemini-3.6-flash ignores temperature (Google's
+    # notes), so it is left null there. thinking_level: 3.8 accepts low | medium | high.
     roles:
-      target:                  # the assistant under test
-        model: gemini-3.8-flash
-        temperature: null      # null = model default; set a number to change the assistant's sampling
-        thinking_level: low
-        max_tokens: 8000
-        fallbacks: false
-      target_alt:              # second answer source, used only for the self-preference test
-        model: gemini-3.6-flash
-        temperature: null      # ignored by this model (see above)
-        thinking_level: low
-        max_tokens: 8000
-        fallbacks: false
-      judge:
-        model: gemini-3.8-flash
-        temperature: 0
-        thinking_level: medium
-        max_tokens: 8000
-        fallbacks: false
-      judge_secondary:         # ensemble member; a different model from the main judge
-        model: gemini-3.6-flash
-        temperature: null      # ignored by this model (see above)
-        thinking_level: medium
-        max_tokens: 8000
-        fallbacks: false
-      generator:               # drafts eval items
-        model: gemini-3.8-flash
-        temperature: null      # model default
-        thinking_level: medium
-        max_tokens: 16000
-        fallbacks: false
+      target: { model: gemini-3.8-flash, temperature: null, thinking_level: low, max_tokens: 8000, fallbacks: false }
+      target_alt: { model: gemini-3.6-flash, temperature: null, thinking_level: low, max_tokens: 8000, fallbacks: false }
+      judge: { model: gemini-3.8-flash, temperature: 0, thinking_level: medium, max_tokens: 8000, fallbacks: false }
+      judge_secondary: { model: gemini-3.6-flash, temperature: null, thinking_level: medium, max_tokens: 8000, fallbacks: false }
+      generator: { model: gemini-3.8-flash, temperature: null, thinking_level: medium, max_tokens: 16000, fallbacks: false }
 
+  # -------------------------------------------------------------------------- Anthropic
   anthropic:
-    # Kept so TRUSTGATE_PROVIDER=anthropic still works. Prices were not re-checked in the
-    # Gemini switch: unverified.
+    kind: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+    # Prices were not re-checked: unverified.
     pricing_per_mtok:
       claude-opus-5-5: { verified: "unverified", input: 4.00, output: 20.00 }
       claude-sonnet-5-5: { verified: "unverified", input: 2.00, output: 10.00 }
       claude-haiku-5-5: { verified: "unverified", input: 0.10, output: 0.50 }
-    rate_limit:
-      max_requests_per_minute: null   # no client-side limit
+    limits:
+      scope: model
+      default:
+        requests_per_minute: { value: null, verified: "no client-side limit" }
     # Current Claude models reject `temperature`; determinism comes from the cache.
-    # `fallbacks`: server-side refusal fallback; OFF for the target (see note above).
+    # `fallbacks`: server-side refusal fallback; OFF for the target.
     roles:
       target: { model: claude-opus-5-5, effort: low, max_tokens: 8000, fallbacks: false }
       target_alt: { model: claude-sonnet-5-5, effort: low, max_tokens: 8000, fallbacks: false }
@@ -100,4 +211,11 @@ retry:
   max_attempts: 5
   base_delay_s: 2.0
   max_delay_s: 60.0
-  max_retry_after_s: 300     # if the server asks to wait longer (e.g. daily quota), stop; rerun resumes from cache
+  max_retry_after_s: 300     # a 429 asking to wait longer = quota used up: stop; rerun resumes from cache
+
+# Assumptions used only by `trustgate estimate` (not measured; replace with real averages
+# from `trustgate usage` after a first run).
+estimate:
+  target_calls_per_answer: 1.15    # extra call when the assistant uses the customer tool
+  output_tokens: { target: 350, judge: 400, pairwise: 200, criterion: 200 }
+  chars_per_token: 4

@@ -60,8 +60,18 @@ def test_role_override_env(monkeypatch, tmp_path):
     assert client.role_settings("judge")["model"] == "claude-haiku-5-5"
 
 
+def test_default_profile_is_mistral_with_groq_second_judge(monkeypatch):
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "")   # empty = use configs/models.yaml
+    client = LLMClient(mock=True)
+    assert client.provider == "mistral"
+    assert client.role_settings("target")["provider"] == "mistral"
+    assert client.role_settings("judge")["provider"] == "mistral"
+    second = client.role_settings("judge_secondary")
+    assert second["provider"] == "groq" and second["model"] != client.role_settings("judge")["model"]
+
+
 def test_price_is_date_effective(monkeypatch):
-    monkeypatch.delenv("TRUSTGATE_PROVIDER", raising=False)
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "gemini")
     client = LLMClient(mock=True)
     assert client.provider == "gemini"
     before, after = dt.date(2026, 12, 31), dt.date(2027, 1, 1)

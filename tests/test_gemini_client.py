@@ -57,7 +57,7 @@ def _rate_limited(delay="1s"):
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
-    monkeypatch.delenv("TRUSTGATE_PROVIDER", raising=False)
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "gemini")
     monkeypatch.delenv("TRUSTGATE_MAX_RPM", raising=False)
     monkeypatch.setattr(L, "_LIMITERS", {})
     sleeps: list[float] = []
@@ -199,7 +199,7 @@ def test_long_server_delay_stops_with_resume_hint(make):
 
 def test_missing_key_is_clear_error(tmp_path, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("TRUSTGATE_PROVIDER", raising=False)
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "gemini")
     client = LLMClient(mock=False, cache_dir=tmp_path)
     with pytest.raises(LLMError, match="GEMINI_API_KEY is not set"):
         client._gemini()
@@ -293,6 +293,7 @@ def test_redact_patterns(monkeypatch):
 
 def test_mock_mode_never_touches_sdk(tmp_path, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "gemini")
     client = LLMClient(mock=True, cache_dir=tmp_path)
     resp = client.complete("judge", "s", [{"role": "user", "content": "q"}], mock=lambda r: "m")
     assert resp.mock and resp.model == "mock:gemini-3.8-flash" and client._client is None

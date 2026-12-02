@@ -284,8 +284,60 @@ def usage() -> None:
     typer.echo(json.dumps(usage_summary(), indent=2))
 
 
+@app.command()
+def estimate(as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table.")) -> None:
+    """Expected calls and tokens per phase vs the configured limits, and days for a full run."""
+    from trustgate.estimate import build, render
+
+    est = build()
+    typer.echo(json.dumps(est, indent=2) if as_json else render(est))
+
+
+@app.command()
+def models(provider: list[str] = typer.Option(None, "--provider", "-p",
+                                              help="Provider(s) to query; default: every provider a role uses.")) -> None:
+    """List the models your API key(s) can access and check the configured ids against them."""
+    from trustgate.llm_client import LLMClient, LLMError
+
+    client = LLMClient(mock=False)
+    roles = {r: client.role_settings(r) for r in client.pcfg.get("roles", {})}
+    names = provider or sorted({s["provider"] for s in roles.values()})
+    failed = False
+    for name in names:
+        try:
+            ids = client.list_models(name)
+        except LLMError as e:
+            typer.echo(f"{name}: {e}")
+            failed = True
+            continue
+        typer.echo(f"{name}: {len(ids)} models")
+        for i in ids:
+            typer.echo(f"  {i}")
+        for role, s in roles.items():
+            if s["provider"] == name:
+                ok = s["model"] in ids
+                failed |= not ok
+                typer.echo(f"  role {role}: {s['model']} {'OK' if ok else 'NOT AVAILABLE to this key'}")
+    if failed:
+        raise typer.Exit(1)
+
+
+QUOTA_EXIT_CODE = 75   # EX_TEMPFAIL: try again later
+
+
 def main() -> None:  # console_script target
-    app()
+    from trustgate.errors import QUOTA_MESSAGE, QuotaExhausted
+
+    try:
+        app()
+    except QuotaExhausted as e:
+        # Every completed call is already in the disk cache (written per call), so the rerun
+        # resumes: it makes only the calls that are still missing.
+        typer.echo(QUOTA_MESSAGE)
+        typer.echo(f"  {e.bucket}: {e.reason}", err=True)
+        typer.echo("  progress: completed calls are saved in .cache/llm; daily counters in "
+                   ".cache/quota_state.json", err=True)
+        raise SystemExit(QUOTA_EXIT_CODE) from None
 
 
 if __name__ == "__main__":

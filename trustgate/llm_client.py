@@ -1,19 +1,22 @@
 """Shared LLM client used by every module.
 
 Features
-- Provider abstraction: ``gemini`` (google-genai SDK) and ``anthropic``; chosen by
-  TRUSTGATE_PROVIDER or ``provider`` in ``configs/models.yaml``. Each provider has its own
-  roles, pricing and rate limits under ``providers.<name>``.
+- Providers by kind: ``gemini`` (google-genai SDK), ``anthropic`` and ``openai_compatible``
+  (Mistral, Groq, Cerebras, ...: base URL and key env var from config). The active profile is
+  TRUSTGATE_PROVIDER or ``provider`` in ``configs/models.yaml``; a role may set ``provider:``
+  to run on another provider (e.g. the second judge on a different vendor).
 - Role-based settings (target, judge, judge_secondary, ...); env TRUSTGATE_MODEL_<ROLE> overrides.
 - Disk cache keyed by sha256(provider + model + prompt + params): a repeated call costs nothing,
   and a long run that fails part-way resumes from the cache when re-run.
-- Client-side rate limiter (max requests per minute, per model).
+- Quota guard (``trustgate/quota.py``): requests and tokens per minute and per day; the daily
+  counters persist in ``.cache/quota_state.json``. A used-up daily quota raises
+  ``QuotaExhausted`` and the CLI stops cleanly ("daily quota reached, rerun tomorrow to resume").
 - Retries with exponential backoff + jitter on 429 / rate limits, overload, 5xx and network
-  errors; a server-sent RetryInfo delay is honoured.
+  errors; a server-sent delay (Retry-After header, Gemini RetryInfo) is honoured.
 - Token and cost logging to ``.cache/usage.jsonl``; prices can change on a date.
 - Mock mode: callers pass a deterministic ``mock`` responder; no network, no cost.
 - API keys are read from the environment only and are never logged, printed or cached;
-  error text from the SDK is redacted before it is re-raised.
+  error text from providers is redacted before it is re-raised.
 
 Messages and content blocks are plain dicts in Anthropic Messages API shape (text, tool_use,
 tool_result). The Gemini path translates to and from that shape and keeps the raw Gemini
@@ -32,15 +35,26 @@ import random
 import re
 import threading
 import time
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from trustgate import openai_compat as OC
+from trustgate import quota as Q
 from trustgate.config import CACHE_DIR, is_mock, load_yaml
+from trustgate.errors import LLMError, QuotaExhausted
+from trustgate.quota import RateLimiter
+
+__all__ = ["LLMClient", "LLMError", "LLMResponse", "QuotaExhausted", "RateLimiter", "cache_key",
+           "get_client", "redact", "usage_summary"]
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+PROVIDER_KINDS = ("gemini", "anthropic", "openai_compatible")
+# Env var names that hold secrets; configured providers add theirs (api_key_env) on load.
+_SECRET_ENVS: set[str] = {*KEY_ENV.values(), "GOOGLE_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY",
+                          "CEREBRAS_API_KEY", "OPENAI_API_KEY"}
 GEMINI_RAW = "gemini_parts"
 _GENERATED_ID = "gemini_call_"
 
@@ -96,8 +110,13 @@ class LLMResponse:
         }
 
 
-class LLMError(RuntimeError):
-    pass
+class _Retryable(Exception):
+    """A provider error worth retrying. ``retry_after`` is the server's requested wait (s)."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None, daily: bool = False,
+                 rate_limited: bool = False) -> None:
+        super().__init__(message)
+        self.retry_after, self.daily, self.rate_limited = retry_after, daily, rate_limited
 
 
 RESUME_HINT = ("Completed calls are cached on disk; re-run the same command to resume "
@@ -113,15 +132,18 @@ def cache_key(payload: dict[str, Any]) -> str:
 _KEY_PATTERNS = [
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),            # Google API key shape
     re.compile(r"sk-ant-[0-9A-Za-z_\-]{10,}"),          # Anthropic key shape
+    re.compile(r"gsk_[0-9A-Za-z]{20,}"),                 # Groq key shape
+    re.compile(r"csk-[0-9A-Za-z]{20,}"),                 # Cerebras key shape
     re.compile(r"(?i)(key=)[^&\s'\"]+"),                 # ?key=... in URLs
     re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^\s'\",}]+"),
+    re.compile(r"(?i)(bearer\s+)[^\s'\",}]+"),            # Authorization: Bearer <key>
 ]
 
 
 def redact(text: Any) -> str:
     """Remove API keys (exact env values and known key shapes) from text."""
     s = str(text)
-    for name in (*KEY_ENV.values(), "GOOGLE_API_KEY"):
+    for name in sorted(_SECRET_ENVS):
         val = os.environ.get(name)
         if val and len(val) >= 8:
             s = s.replace(val, "[REDACTED]")
@@ -130,40 +152,17 @@ def redact(text: Any) -> str:
     return s
 
 
-# ---------------------------------------------------------------------------- rate limiting
-class RateLimiter:
-    """Sliding-window limiter: at most ``max_per_minute`` acquisitions in any 60 s window."""
-
-    def __init__(self, max_per_minute: float | None, *, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, window_s: float = 60.0) -> None:
-        self.max = int(max_per_minute) if max_per_minute else 0
-        self.window = window_s
-        self._clock, self._sleep = clock, sleep
-        self._stamps: deque[float] = deque()
-        self._lock = threading.Lock()
-        self.waited_s = 0.0
-
-    def acquire(self) -> float:
-        """Block until a request may be sent. Returns seconds waited."""
-        if self.max <= 0:
-            return 0.0
-        waited = 0.0
-        while True:
-            with self._lock:
-                now = self._clock()
-                while self._stamps and now - self._stamps[0] >= self.window:
-                    self._stamps.popleft()
-                if len(self._stamps) < self.max:
-                    self._stamps.append(now)
-                    self.waited_s += waited
-                    return waited
-                delay = self.window - (now - self._stamps[0]) + 0.01
-            self._sleep(delay)
-            waited += delay
-
-
-_LIMITERS: dict[tuple[str, str], RateLimiter] = {}
+# ---------------------------------------------------------------------------- quota guards
+# (state file, bucket) -> guard; shared by every client in the process so threads share limits.
+_LIMITERS: dict[tuple[str, str], Q.QuotaGuard] = {}
 _LIMITERS_LOCK = threading.Lock()
+
+
+def estimate_tokens(request: dict[str, Any]) -> int:
+    """Rough input-token estimate (~4 characters per token) for the per-minute token budget."""
+    chars = len(request.get("system") or "") + len(json.dumps(request.get("messages"), default=str))
+    chars += len(json.dumps(request.get("tools") or [])) + len(json.dumps(request.get("json_schema") or {}))
+    return chars // 4 + 1
 
 
 # ---------------------------------------------------------------------------- Gemini translation
@@ -313,25 +312,39 @@ class LLMClient:
         config: dict[str, Any] | None = None,
         use_cache: bool = True,
         sleep: Callable[[float], None] = time.sleep,
+        http_transport: Any = None,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], dt.datetime] | None = None,
     ) -> None:
         self.config = config or load_yaml("models.yaml")
-        self.provider = os.environ.get("TRUSTGATE_PROVIDER", self.config.get("provider", "gemini"))
-        providers = self.config.get("providers", {})
-        if self.provider not in providers:
-            raise LLMError(f"Unknown provider '{self.provider}'. Configured: {sorted(providers)}")
-        self.pcfg: dict[str, Any] = providers[self.provider]
+        # An empty TRUSTGATE_PROVIDER (e.g. "TRUSTGATE_PROVIDER=" in .env) means "use the config".
+        self.provider = os.environ.get("TRUSTGATE_PROVIDER") or self.config.get("provider", "gemini")
+        self.providers: dict[str, Any] = self.config.get("providers", {})
+        if self.provider not in self.providers:
+            raise LLMError(f"Unknown provider '{self.provider}'. Configured: {sorted(self.providers)}")
+        self.pcfg: dict[str, Any] = self.providers[self.provider]
+        for p in self.providers.values():
+            if p.get("api_key_env"):
+                _SECRET_ENVS.add(p["api_key_env"])
         self.mock = is_mock() if mock is None else mock
         self.cache_dir = cache_dir or (CACHE_DIR / "llm")
         self.usage_log = (cache_dir or CACHE_DIR) / "usage.jsonl"
+        self.quota_state = Path(cache_dir or CACHE_DIR) / "quota_state.json"
         self.use_cache = use_cache
         self._sleep = sleep
-        self._client = None
+        self._clock = clock
+        self._now = now or (lambda: dt.datetime.now(dt.UTC))
+        self._client = None                    # SDK client of the active provider (gemini/anthropic)
+        self._sdk_clients: dict[str, Any] = {}  # SDK clients of other providers used by a role
+        self._http: dict[str, Any] = {}        # httpx clients for openai_compatible providers
+        self._http_transport = http_transport
         self._lock = threading.Lock()
         self.session_cost = 0.0
         self.session_calls = 0
 
     # ------------------------------------------------------------------ settings
     def role_settings(self, role: str) -> dict[str, Any]:
+        """Settings for ``role``; ``provider`` is filled in with the provider that serves it."""
         roles = self.pcfg.get("roles", {})
         if role not in roles:
             raise KeyError(f"Unknown LLM role '{role}'. Known: {sorted(roles)}")
@@ -339,11 +352,25 @@ class LLMClient:
         env_model = os.environ.get(f"TRUSTGATE_MODEL_{role.upper()}")
         if env_model:
             settings["model"] = env_model
+        settings.setdefault("provider", self.provider)
+        if settings["provider"] not in self.providers:
+            raise LLMError(f"Role '{role}' uses unknown provider '{settings['provider']}'.")
         return settings
 
-    def price_entry(self, model: str, on: dt.date | None = None) -> dict[str, Any] | None:
+    def provider_cfg(self, name: str | None = None) -> dict[str, Any]:
+        return self.providers[name or self.provider]
+
+    def kind(self, name: str | None = None) -> str:
+        name = name or self.provider
+        kind = self.providers[name].get("kind", name)
+        if kind not in PROVIDER_KINDS:
+            raise LLMError(f"Provider '{name}' has unknown kind '{kind}'. Use one of {PROVIDER_KINDS}.")
+        return kind
+
+    def price_entry(self, model: str, on: dt.date | None = None,
+                    provider: str | None = None) -> dict[str, Any] | None:
         """Price row for ``model`` effective on ``on`` (today by default)."""
-        table = self.pcfg.get("pricing_per_mtok", {}).get(model)
+        table = self.provider_cfg(provider).get("pricing_per_mtok", {}).get(model)
         if not table:
             return None
         periods = table.get("periods") or [table]
@@ -357,28 +384,41 @@ class LLMClient:
         return best[1] if best else None
 
     def price(self, model: str, input_tokens: int, output_tokens: int,
-              on: dt.date | None = None) -> float:
-        row = self.price_entry(model, on)
+              on: dt.date | None = None, provider: str | None = None) -> float:
+        row = self.price_entry(model, on, provider)
         if not row:
             return 0.0
         return (input_tokens * row["input"] + output_tokens * row["output"]) / 1_000_000
 
-    def max_rpm(self, model: str) -> float | None:
+    def limits(self, model: str, provider: str | None = None) -> Q.Limits:
+        """Configured limits for ``model``; env TRUSTGATE_MAX_RPM overrides requests per minute."""
+        lim = Q.limits_for(self.provider_cfg(provider), model)
         env = os.environ.get("TRUSTGATE_MAX_RPM")
         if env:
-            return float(env)
-        rl = self.pcfg.get("rate_limit", {}) or {}
-        per_model = rl.get("per_model", {}) or {}
-        return per_model.get(model, rl.get("max_requests_per_minute"))
+            lim.requests_per_minute = int(float(env))
+            lim.verified["requests_per_minute"] = "env TRUSTGATE_MAX_RPM"
+        return lim
 
-    def limiter(self, model: str) -> RateLimiter:
-        key = (self.provider, model)
+    def max_rpm(self, model: str, provider: str | None = None) -> float | None:
+        return self.limits(model, provider).requests_per_minute
+
+    def guard(self, model: str, provider: str | None = None) -> Q.QuotaGuard:
+        provider = provider or self.provider
+        pcfg = self.provider_cfg(provider)
+        bucket = Q.bucket_name(provider, pcfg, model)
+        key = (str(self.quota_state), bucket)
+        limits = self.limits(model, provider)
         with _LIMITERS_LOCK:
-            lim = _LIMITERS.get(key)
-            rpm = self.max_rpm(model)
-            if lim is None or lim.max != (int(rpm) if rpm else 0):
-                lim = _LIMITERS[key] = RateLimiter(rpm, sleep=self._sleep)
-            return lim
+            g = _LIMITERS.get(key)
+            if g is None or g.limits != limits:
+                g = _LIMITERS[key] = Q.QuotaGuard(
+                    bucket, limits, Q.get_store(self.quota_state),
+                    lambda: Q.provider_day(pcfg, self._now()), clock=self._clock, sleep=self._sleep)
+            return g
+
+    def limiter(self, model: str, provider: str | None = None) -> RateLimiter:
+        """The requests-per-minute part of the guard (kept for callers and tests)."""
+        return self.guard(model, provider).rpm
 
     # ------------------------------------------------------------------ public API
     def build_request(self, role: str, system: str, messages: list[dict[str, Any]], *,
@@ -387,8 +427,10 @@ class LLMClient:
                       max_tokens: int | None = None) -> dict[str, Any]:
         """Everything that determines the answer; its hash is the cache key (no secrets)."""
         s = self.role_settings(role)
+        provider = s["provider"]
+        kind = self.kind(provider)
         request = {
-            "provider": self.provider,
+            "provider": provider,
             "model": s["model"],
             "system": system,
             "messages": messages,
@@ -396,15 +438,18 @@ class LLMClient:
             "json_schema": json_schema,
             "max_tokens": max_tokens or s.get("max_tokens", 8000),
         }
-        if self.provider == "anthropic":
+        if kind == "anthropic":
             request["effort"] = s.get("effort")
             request["fallbacks"] = bool(s.get("fallbacks", False))
-        else:
-            if s.get("fallbacks"):
-                raise LLMError(f"Role '{role}': model fallbacks are not supported for provider "
-                               f"'{self.provider}'. Set fallbacks: false.")
-            request["temperature"] = s.get("temperature")
+            return request
+        if s.get("fallbacks"):
+            raise LLMError(f"Role '{role}': model fallbacks are not supported for provider "
+                           f"'{provider}'. Set fallbacks: false.")
+        request["temperature"] = s.get("temperature")
+        if kind == "gemini":
             request["thinking_level"] = s.get("thinking_level")
+        else:
+            request["reasoning_effort"] = s.get("reasoning_effort")
         return request
 
     def complete(
@@ -436,12 +481,12 @@ class LLMClient:
                                input_tokens=cached.get("input_tokens", 0),
                                output_tokens=cached.get("output_tokens", 0),
                                cost_usd=0.0, cached=True, meta=cached.get("meta", {}))
-            self._log_usage(role, resp)
+            self._log_usage(role, resp, request["provider"])
             return resp
 
         resp = self._call_with_retries(request)
         self._cache_put(key, resp.to_dict())
-        self._log_usage(role, resp)
+        self._log_usage(role, resp, request["provider"])
         return resp
 
     # ------------------------------------------------------------------ retries
@@ -451,96 +496,132 @@ class LLMClient:
                 float(r.get("max_delay_s", 60.0)), float(r.get("max_retry_after_s", 300.0)))
 
     def _call_with_retries(self, request: dict[str, Any]) -> LLMResponse:
-        if self.provider == "gemini":
-            return self._retry_gemini(request)
-        if self.provider == "anthropic":
-            return self._retry_anthropic(request)
-        raise LLMError(f"Provider '{self.provider}' is not implemented.")
+        """Quota guard + one provider call, retried on transient errors.
+
+        Every attempt (retries included) counts as a request against the quotas, as providers
+        count them. A 429 that names a daily limit, or asks to wait longer than
+        ``retry.max_retry_after_s``, marks the bucket exhausted for the day and raises
+        ``QuotaExhausted``; so does reaching a configured daily limit before sending.
+        """
+        provider = request["provider"]
+        kind = self.kind(provider)
+        call = {"gemini": self._attempt_gemini, "anthropic": self._attempt_anthropic,
+                "openai_compatible": self._attempt_openai}[kind]
+        attempts, base, cap, max_after = self._retry_cfg()
+        guard = self.guard(request["model"], provider)
+        est = estimate_tokens(request) + int(self.provider_cfg(provider).get("tpm_output_reserve", 1000))
+        last = ""
+        for attempt in range(1, attempts + 1):
+            ticket = guard.before_request(est)
+            try:
+                resp = call(request)
+            except _Retryable as e:
+                guard.after_response(ticket, 0)
+                last = str(e)
+                wait = e.retry_after
+                if e.rate_limited and (e.daily or (wait is not None and wait > max_after)):
+                    why = "daily limit" if e.daily else f"server asked to wait {wait:.0f}s"
+                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}") from None
+                if wait is not None and wait > max_after:
+                    wait = None  # not a quota signal: fall back to normal backoff
+                if attempt < attempts:
+                    delay = self._backoff(attempt, base, cap)
+                    self._sleep(max(delay, wait) if wait is not None else delay)
+                continue
+            except BaseException:
+                guard.after_response(ticket, 0)
+                raise
+            guard.after_response(ticket, resp.input_tokens + resp.output_tokens)
+            return resp
+        raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
 
     def _backoff(self, attempt: int, base: float, cap: float) -> float:
         return min(cap, base * 2 ** (attempt - 1)) * (0.5 + random.random())
 
-    def _retry_gemini(self, request: dict[str, Any]) -> LLMResponse:
+    def _attempt_gemini(self, request: dict[str, Any]) -> LLMResponse:
         import httpx
         from google.genai import errors
 
-        attempts, base, cap, max_after = self._retry_cfg()
-        limiter = self.limiter(request["model"])
-        last = ""
-        for attempt in range(1, attempts + 1):
-            limiter.acquire()
-            server_delay = None
-            try:
-                return self._call_gemini(request)
-            except errors.APIError as e:
-                code = int(getattr(e, "code", 0) or 0)
-                last = redact(f"{code} {getattr(e, 'status', '')}: {getattr(e, 'message', '')}")
-                if code == 429 or code >= 500 or code == 408:
-                    server_delay = _retry_after_s(e)
-                else:
-                    raise LLMError(f"Non-retryable Gemini API error {last}") from None
-            except (httpx.TransportError, ConnectionError, TimeoutError) as e:
-                last = redact(f"{type(e).__name__}: {e}")
-            if server_delay is not None and server_delay > max_after:
-                raise LLMError(f"Gemini asked to wait {server_delay:.0f}s (quota exhausted?): {last}. "
-                               f"{RESUME_HINT}") from None
-            if attempt < attempts:
-                delay = self._backoff(attempt, base, cap)
-                if server_delay is not None:
-                    delay = max(delay, server_delay)
-                self._sleep(delay)
-        raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
+        try:
+            return self._call_gemini(request)
+        except errors.APIError as e:
+            code = int(getattr(e, "code", 0) or 0)
+            msg = redact(f"{code} {getattr(e, 'status', '')}: {getattr(e, 'message', '')}")
+            if code == 429 or code >= 500 or code == 408:
+                raw = redact(getattr(e, "details", "") or "")
+                raise _Retryable(msg, retry_after=_retry_after_s(e), rate_limited=code == 429,
+                                 daily=code == 429 and OC.is_daily_limit(f"{msg} {raw}")) from None
+            raise LLMError(f"Non-retryable Gemini API error {msg}") from None
+        except (httpx.TransportError, ConnectionError, TimeoutError) as e:
+            raise _Retryable(redact(f"{type(e).__name__}: {e}")) from None
 
-    def _retry_anthropic(self, request: dict[str, Any]) -> LLMResponse:
+    def _attempt_anthropic(self, request: dict[str, Any]) -> LLMResponse:
         import anthropic
 
-        attempts, base, cap, _ = self._retry_cfg()
-        limiter = self.limiter(request["model"])
-        last = ""
-        for attempt in range(1, attempts + 1):
-            limiter.acquire()
-            try:
-                return self._call_anthropic(request)
-            except (anthropic.RateLimitError, anthropic.APIConnectionError,
-                    anthropic.InternalServerError) as e:
-                last = redact(e)
-            except anthropic.APIStatusError as e:
-                if e.status_code >= 500 or e.status_code == 529:
-                    last = redact(e)
-                else:
-                    raise LLMError(f"Non-retryable API error {e.status_code}: {redact(e.message)}") from None
-            if attempt < attempts:
-                self._sleep(self._backoff(attempt, base, cap))
-        raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
+        try:
+            return self._call_anthropic(request)
+        except anthropic.RateLimitError as e:
+            headers = getattr(getattr(e, "response", None), "headers", None)
+            msg = redact(e)
+            raise _Retryable(msg, retry_after=OC.parse_retry_after(headers), rate_limited=True,
+                             daily=OC.is_daily_limit(msg)) from None
+        except (anthropic.APIConnectionError, anthropic.InternalServerError) as e:
+            raise _Retryable(redact(e)) from None
+        except anthropic.APIStatusError as e:
+            if e.status_code >= 500 or e.status_code == 529:
+                raise _Retryable(redact(e)) from None
+            raise LLMError(f"Non-retryable API error {e.status_code}: {redact(e.message)}") from None
 
     # ------------------------------------------------------------------ Gemini
-    def _gemini(self):
-        if self._client is None:
+    def _sdk(self, provider: str, factory: Callable[[], Any]) -> Any:
+        """SDK client for ``provider``: ``self._client`` for the active provider (tests inject a
+        fake there), a per-provider slot for a provider that only some roles use."""
+        current = self._client if provider == self.provider else self._sdk_clients.get(provider)
+        if current is not None:
+            return current
+        with self._lock:
+            current = self._client if provider == self.provider else self._sdk_clients.get(provider)
+            if current is None:
+                current = factory()
+                if provider == self.provider:
+                    self._client = current
+                else:
+                    self._sdk_clients[provider] = current
+        return current
+
+    def _key(self, provider: str) -> str:
+        env = self.provider_cfg(provider).get("api_key_env") or KEY_ENV.get(self.kind(provider), "")
+        key = os.environ.get(env) if env else None
+        if not key:
+            raise LLMError(f"{env or 'API key env var'} is not set (put it in .env; see .env.example).")
+        return key
+
+    @staticmethod
+    def _quiet_transport_logs() -> None:
+        # Request lines are not needed, and a debug log could carry headers.
+        for name in ("httpx", "httpcore", "google_genai"):
+            logging.getLogger(name).setLevel(logging.WARNING)
+
+    def _gemini(self, provider: str | None = None):
+        provider = provider or self.provider
+
+        def make():
             try:
                 from google import genai
                 from google.genai import types
             except ImportError as e:  # pragma: no cover
                 raise LLMError("pip install google-genai") from e
-            key = os.environ.get(KEY_ENV["gemini"])
-            if not key:
-                raise LLMError("GEMINI_API_KEY is not set (put it in .env; see .env.example).")
-            # Keep transport loggers quiet: request lines are not needed and never carry secrets
-            # we want in logs.
-            for name in ("httpx", "httpcore", "google_genai"):
-                logging.getLogger(name).setLevel(logging.WARNING)
-            with self._lock:
-                if self._client is None:
-                    # SDK retries off: our own loop handles retries, rate limiting and logging.
-                    self._client = genai.Client(
-                        api_key=key,
-                        http_options=types.HttpOptions(
-                            timeout=600_000, retry_options=types.HttpRetryOptions(attempts=1)))
-        return self._client
+            key = self._key(provider)
+            self._quiet_transport_logs()
+            # SDK retries off: our own loop handles retries, rate limiting and logging.
+            return genai.Client(api_key=key, http_options=types.HttpOptions(
+                timeout=600_000, retry_options=types.HttpRetryOptions(attempts=1)))
+        return self._sdk(provider, make)
 
     def _call_gemini(self, request: dict[str, Any]) -> LLMResponse:
         from google.genai import types
 
-        client = self._gemini()
+        client = self._gemini(request["provider"])
         cfg: dict[str, Any] = {
             "system_instruction": request["system"] or None,
             "max_output_tokens": request["max_tokens"],
@@ -572,7 +653,7 @@ class LLMClient:
         meta.update({"requested_model": request["model"], "model_version": served,
                      "thoughts_tokens": thoughts})
         # Output price includes thinking tokens (Gemini pricing page).
-        cost = self.price(request["model"], in_tok, out_tok)
+        cost = self.price(request["model"], in_tok, out_tok, provider=request["provider"])
         with self._lock:
             self.session_calls += 1
             self.session_cost += cost
@@ -580,19 +661,19 @@ class LLMClient:
                            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
 
     # ------------------------------------------------------------------ Anthropic
-    def _anthropic(self):
-        if self._client is None:
+    def _anthropic(self, provider: str | None = None):
+        provider = provider or self.provider
+
+        def make():
             try:
                 import anthropic
             except ImportError as e:  # pragma: no cover
                 raise LLMError("pip install anthropic") from e
-            with self._lock:
-                if self._client is None:
-                    self._client = anthropic.Anthropic(max_retries=0, timeout=600.0)
-        return self._client
+            return anthropic.Anthropic(max_retries=0, timeout=600.0)
+        return self._sdk(provider, make)
 
     def _call_anthropic(self, request: dict[str, Any]) -> LLMResponse:
-        client = self._anthropic()
+        client = self._anthropic(request["provider"])
         kwargs: dict[str, Any] = {
             "model": request["model"],
             "max_tokens": request["max_tokens"],
@@ -626,12 +707,79 @@ class LLMClient:
             meta["stop_details"] = stop_details.model_dump(mode="json", exclude_none=True)
         if msg.model != request["model"]:
             meta["served_by_fallback"] = True
-        cost = self.price(msg.model, in_tok, out_tok)
+        cost = self.price(msg.model, in_tok, out_tok, provider=request["provider"])
         with self._lock:
             self.session_calls += 1
             self.session_cost += cost
         return LLMResponse(content=content, model=msg.model, stop_reason=msg.stop_reason,
                            input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+
+    # ------------------------------------------------------------------ OpenAI-compatible
+    def _openai_http(self, provider: str):
+        """httpx client for an OpenAI-compatible provider (base_url + Bearer key from config)."""
+        import httpx
+
+        with self._lock:
+            client = self._http.get(provider)
+            if client is None:
+                pcfg = self.provider_cfg(provider)
+                if not pcfg.get("base_url"):
+                    raise LLMError(f"Provider '{provider}' needs base_url in configs/models.yaml.")
+                key = self._key(provider)
+                self._quiet_transport_logs()
+                client = self._http[provider] = httpx.Client(
+                    base_url=str(pcfg["base_url"]).rstrip("/") + "/",
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    timeout=float(pcfg.get("timeout_s", 600)), transport=self._http_transport)
+            return client
+
+    def _attempt_openai(self, request: dict[str, Any]) -> LLMResponse:
+        import httpx
+
+        provider = request["provider"]
+        pcfg = self.provider_cfg(provider)
+        body = OC.build_body(request, pcfg)
+        try:
+            r = self._openai_http(provider).post("chat/completions", json=body)
+        except (httpx.TransportError, ConnectionError, TimeoutError) as e:
+            raise _Retryable(redact(f"{type(e).__name__}: {e}")) from None
+        if r.status_code >= 400:
+            msg = redact(f"{r.status_code}: {OC.error_message(r)}")
+            if r.status_code == 429:
+                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), rate_limited=True,
+                                 daily=OC.is_daily_limit(msg)) from None
+            if r.status_code >= 500 or r.status_code == 408:
+                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers)) from None
+            hint = (" The provider says this account has no paid API access (HTTP 402): add credits "
+                    "or move these roles to another provider." if r.status_code == 402 else "")
+            raise LLMError(f"Non-retryable {provider} API error {msg}.{hint}") from None
+        try:
+            data = r.json()
+        except ValueError:
+            raise _Retryable(f"{provider}: response was not JSON") from None
+        content, stop, meta, in_tok, out_tok = OC.from_openai_response(data)
+        meta["requested_model"] = request["model"]
+        cost = self.price(request["model"], in_tok, out_tok, provider=provider)
+        with self._lock:
+            self.session_calls += 1
+            self.session_cost += cost
+        return LLMResponse(content=content, model=request["model"], stop_reason=stop,
+                           input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+
+    def list_models(self, provider: str | None = None) -> list[str]:
+        """Model ids the configured key can access (one call to the provider's model list)."""
+        provider = provider or self.provider
+        kind = self.kind(provider)
+        if kind == "openai_compatible":
+            r = self._openai_http(provider).get("models")
+            if r.status_code >= 400:
+                raise LLMError(redact(f"{provider} model list failed: {r.status_code}: {OC.error_message(r)}"))
+            data = r.json()
+            rows = data.get("data", data) if isinstance(data, dict) else data
+            return sorted(m["id"] for m in rows if isinstance(m, dict) and m.get("id"))
+        if kind == "gemini":
+            return sorted(str(m.name).removeprefix("models/") for m in self._gemini(provider).models.list())
+        return sorted(m.id for m in self._anthropic(provider).models.list())
 
     # ------------------------------------------------------------------ cache + logging
     def _cache_path(self, key: str):
@@ -657,11 +805,11 @@ class LLMClient:
             json.dump(value, fh, ensure_ascii=False)
         os.replace(tmp, path)
 
-    def _log_usage(self, role: str, resp: LLMResponse) -> None:
+    def _log_usage(self, role: str, resp: LLMResponse, provider: str | None = None) -> None:
         self.usage_log.parent.mkdir(parents=True, exist_ok=True)
         row = {
             "ts": time.time(),
-            "provider": self.provider,
+            "provider": provider or self.provider,
             "role": role,
             "model": resp.model,
             "input_tokens": resp.input_tokens,
