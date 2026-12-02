@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
+
 import pytest
 
 from trustgate.llm_client import LLMClient, LLMError, LLMResponse, cache_key, usage_summary
@@ -58,7 +60,30 @@ def test_role_override_env(monkeypatch, tmp_path):
     assert client.role_settings("judge")["model"] == "claude-haiku-5-5"
 
 
-def test_price():
+def test_price_is_date_effective(monkeypatch):
+    monkeypatch.delenv("TRUSTGATE_PROVIDER", raising=False)
     client = LLMClient(mock=True)
-    assert client.price("claude-opus-5-5", 1_000_000, 0) == pytest.approx(4.0)
+    assert client.provider == "gemini"
+    before, after = dt.date(2026, 12, 31), dt.date(2027, 1, 1)
+    assert client.price("gemini-3.8-flash", 1_000_000, 0, on=before) == pytest.approx(0.75)
+    assert client.price("gemini-3.8-flash", 0, 1_000_000, on=before) == pytest.approx(3.75)
+    assert client.price("gemini-3.8-flash", 1_000_000, 1_000_000, on=after) == pytest.approx(9.0)
     assert client.price("unknown-model", 100, 100) == 0.0
+
+
+def test_anthropic_provider_still_configured(monkeypatch):
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "anthropic")
+    client = LLMClient(mock=True)
+    assert client.role_settings("target")["model"].startswith("claude-")
+    assert client.role_settings("target")["fallbacks"] is False
+    assert client.price("claude-opus-5-5", 1_000_000, 0) == pytest.approx(4.0)
+
+
+def test_target_never_uses_model_fallback():
+    import yaml
+
+    from trustgate.config import CONFIG_DIR
+
+    cfg = yaml.safe_load((CONFIG_DIR / "models.yaml").read_text(encoding="utf-8"))
+    for name, pcfg in cfg["providers"].items():
+        assert pcfg["roles"]["target"]["fallbacks"] is False, name

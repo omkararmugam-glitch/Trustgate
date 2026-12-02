@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "anthropic>=2.15",
+  "google-genai>=2.22",
+  "anthropic>=2.15",           # kept so TRUSTGATE_PROVIDER=anthropic still works
   "pyyaml>=6.0",
   "numpy>=1.26",
   "scipy>=1.11",

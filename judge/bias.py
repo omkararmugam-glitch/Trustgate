@@ -16,7 +16,7 @@ from scipy.stats import binomtest
 
 from judge.judge import Judge, JudgeResult
 from judge.metrics import bootstrap_ci, paired_effect
-from trustgate.config import load_yaml
+from trustgate.llm_client import get_client
 
 FLUFF = (
     "\n\nThank you so much for your question. At Northwind Bank we understand that managing your "
@@ -135,9 +135,9 @@ def verbosity_bias(outputs: list[dict[str, Any]], n: int, nb: int = 2000) -> dic
 # ---------------------------------------------------------------------------- self-preference
 def self_preference(outputs: list[dict[str, Any]], alt_outputs: list[dict[str, Any]], n: int,
                     nb: int = 2000) -> dict[str, Any]:
-    models = load_yaml("models.yaml")["roles"]
-    tgt, alt = models["target"]["model"], models["target_alt"]["model"]
-    j1, j2 = models["judge"]["model"], models["judge_secondary"]["model"]
+    client = get_client()
+    tgt, alt = client.role_settings("target")["model"], client.role_settings("target_alt")["model"]
+    j1, j2 = client.role_settings("judge")["model"], client.role_settings("judge_secondary")["model"]
     if not (j1 == tgt and j2 == alt and tgt != alt):
         return {"status": "not applicable: needs judge==target model and judge_secondary==target_alt model",
                 "models": {"target": tgt, "target_alt": alt, "judge": j1, "judge_secondary": j2}}

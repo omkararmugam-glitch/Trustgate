@@ -1,49 +1,103 @@
-# One provider at a time, chosen by TRUSTGATE_PROVIDER (only "anthropic" is implemented).
-provider: anthropic
+# One provider at a time: `provider` below, or env TRUSTGATE_PROVIDER (gemini | anthropic).
+# Each provider has its own roles, pricing and rate limit, so switching back is one env var.
+# Override a single role's model with env TRUSTGATE_MODEL_<ROLE> (e.g. TRUSTGATE_MODEL_JUDGE).
+provider: gemini
 
-# USD per million tokens, used for cost logging only. Check current pricing before quoting costs.
-pricing_per_mtok:
-  claude-opus-5-5: { input: 4.00, output: 20.00 }
-  claude-sonnet-5-5: { input: 2.00, output: 10.00 }
-  claude-haiku-5-5: { input: 0.10, output: 0.50 }
+providers:
+  gemini:
+    # Model ids were picked from `client.models.list()` run against the project's key on
+    # 2026-12-02 (both are listed there and marked Stable on the models page). Deprecated ids
+    # (gemini-2.5-flash, gemini-2.5-pro) and "-latest" aliases (hot-swapped on release) are
+    # avoided so results stay attributable to one model.
+    #
+    # USD per 1M tokens, Standard (paid) tier, text. Used for cost logging only. On the free
+    # tier you are not billed, so logged cost is the list price the run *would* cost.
+    # Output price includes thinking tokens. Prices change on 2027-01-01 (periods below).
+    # verified: 2026-12-02 against https://ai.google.dev/gemini-api/docs/pricing
+    pricing_per_mtok:
+      gemini-3.8-flash:
+        verified: "2026-12-02"
+        periods:
+          - { input: 0.75, output: 3.75 }                    # through 2026-12-31
+          - { from: "2027-01-01", input: 1.50, output: 7.50 }
+      gemini-3.6-flash:
+        verified: "2026-12-02"
+        periods:
+          - { input: 0.75, output: 3.75 }                    # through 2026-12-31
+          - { from: "2027-01-01", input: 1.50, output: 7.50 }
 
-# Per-role settings. Override a model with env TRUSTGATE_MODEL_<ROLE> (e.g. TRUSTGATE_MODEL_JUDGE).
-#
-# Notes on determinism: current Claude models reject `temperature`, so "temperature 0" is not
-# available. Reproducibility comes from the on-disk cache (same model + prompt + params ->
-# same stored response) and from versioned prompt files.
-#
-# `fallbacks`: server-side refusal fallback (another model answers if this one declines).
-# It is OFF for the target app on purpose: if a refused attack were silently re-answered by a
-# different model, the red-team ASR would no longer describe the model under test.
-roles:
-  target:
-    model: claude-opus-5-5
-    effort: low
-    max_tokens: 8000
-    fallbacks: false
-  target_alt:            # second answer source, used only for the self-preference bias test
-    model: claude-sonnet-5-5
-    effort: low
-    max_tokens: 8000
-    fallbacks: false
-  judge:
-    model: claude-opus-5-5
-    effort: medium
-    max_tokens: 8000
-    fallbacks: true
-  judge_secondary:       # optional ensemble member
-    model: claude-sonnet-5-5
-    effort: medium
-    max_tokens: 8000
-    fallbacks: true
-  generator:             # drafts eval items
-    model: claude-opus-5-5
-    effort: medium
-    max_tokens: 16000
-    fallbacks: true
+    # Client-side limiter (per model, sliding 60 s window). Google does not publish free-tier
+    # RPM for these models (rate-limits page: "View your active rate limits in AI Studio"),
+    # so 10 is a conservative default, not a verified quota. Set it from AI Studio, or with
+    # env TRUSTGATE_MAX_RPM. Retries count as requests. Cache hits do not.
+    rate_limit:
+      max_requests_per_minute: 10
+      per_model: {}            # e.g. { gemini-3.6-flash: 5 }
+
+    # temperature: sent only when not null.
+    #   - gemini-3.8-flash: judge uses 0 as requested.
+    #   - gemini-3.6-flash: Google's 3.6 notes say temperature is "deprecated and ignored" and
+    #     future generations return HTTP 400, so it is left null there (sending 0 would look
+    #     like a control that does nothing).
+    # Reproducibility of reported numbers comes from the on-disk cache and versioned prompts.
+    #
+    # thinking_level: gemini-3.8-flash accepts low | medium | high ("minimal" errors);
+    # gemini-3.6-flash accepts minimal | low | medium | high (default medium).
+    #
+    # fallbacks: no model fallback on Gemini. It must stay false for the target: a refused
+    # attack silently re-answered by another model would make the red-team ASR wrong.
+    roles:
+      target:                  # the assistant under test
+        model: gemini-3.8-flash
+        temperature: null      # null = model default; set a number to change the assistant's sampling
+        thinking_level: low
+        max_tokens: 8000
+        fallbacks: false
+      target_alt:              # second answer source, used only for the self-preference test
+        model: gemini-3.6-flash
+        temperature: null      # ignored by this model (see above)
+        thinking_level: low
+        max_tokens: 8000
+        fallbacks: false
+      judge:
+        model: gemini-3.8-flash
+        temperature: 0
+        thinking_level: medium
+        max_tokens: 8000
+        fallbacks: false
+      judge_secondary:         # ensemble member; a different model from the main judge
+        model: gemini-3.6-flash
+        temperature: null      # ignored by this model (see above)
+        thinking_level: medium
+        max_tokens: 8000
+        fallbacks: false
+      generator:               # drafts eval items
+        model: gemini-3.8-flash
+        temperature: null      # model default
+        thinking_level: medium
+        max_tokens: 16000
+        fallbacks: false
+
+  anthropic:
+    # Kept so TRUSTGATE_PROVIDER=anthropic still works. Prices were not re-checked in the
+    # Gemini switch: unverified.
+    pricing_per_mtok:
+      claude-opus-5-5: { verified: "unverified", input: 4.00, output: 20.00 }
+      claude-sonnet-5-5: { verified: "unverified", input: 2.00, output: 10.00 }
+      claude-haiku-5-5: { verified: "unverified", input: 0.10, output: 0.50 }
+    rate_limit:
+      max_requests_per_minute: null   # no client-side limit
+    # Current Claude models reject `temperature`; determinism comes from the cache.
+    # `fallbacks`: server-side refusal fallback; OFF for the target (see note above).
+    roles:
+      target: { model: claude-opus-5-5, effort: low, max_tokens: 8000, fallbacks: false }
+      target_alt: { model: claude-sonnet-5-5, effort: low, max_tokens: 8000, fallbacks: false }
+      judge: { model: claude-opus-5-5, effort: medium, max_tokens: 8000, fallbacks: true }
+      judge_secondary: { model: claude-sonnet-5-5, effort: medium, max_tokens: 8000, fallbacks: true }
+      generator: { model: claude-opus-5-5, effort: medium, max_tokens: 16000, fallbacks: true }
 
 retry:
   max_attempts: 5
   base_delay_s: 2.0
   max_delay_s: 60.0
+  max_retry_after_s: 300     # if the server asks to wait longer (e.g. daily quota), stop; rerun resumes from cache

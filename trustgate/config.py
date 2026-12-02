@@ -75,6 +75,7 @@ def run_metadata(**extra: Any) -> dict[str, Any]:
         "mode": mode(),
         "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit(),
+        "provider": os.environ.get("TRUSTGATE_PROVIDER") or load_yaml("models.yaml").get("provider"),
         **extra,
     }
 
