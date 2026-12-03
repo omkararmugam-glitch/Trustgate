@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from judge.analysis import load_judge_scores, release_key, run_judges, second_judge_scope
+from judge.analysis import (
+    load_judge_scores,
+    release_key,
+    run_judges,
+    scores_cover,
+    second_judge_scope,
+)
 from judge.judge import dimensions
 from judge.metrics import paired_effect
 from redteam.scoring import wilson
@@ -34,7 +40,7 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
     defenses = defenses or load_yaml("redteam.yaml")["utility_defenses"]
     rdir = results_dir()
     items = profiles.eval_items(evalset.load())
-    if not (rdir / "target_outputs.jsonl").exists():
+    if not evalset.is_complete(rdir / "target_outputs.jsonl"):
         evalset.run_target(items)
     # The profile may check utility on a stratified subset of the items the assistant ran on.
     util_ids = {i["id"] for i in profiles.utility_items(items)}
@@ -44,8 +50,8 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
     def_ids = {r["id"] for r in def_out}
     base_out = [r for r in read_jsonl(rdir / "target_outputs.jsonl") if r["id"] in def_ids]
 
-    if not (rdir / "judge_scores.jsonl").exists():
-        run_judges(base_out)
+    if not scores_cover(base_out):
+        run_judges(read_jsonl(rdir / "target_outputs.jsonl"))
     cfg = load_yaml("judge.yaml")
     # The comparison uses the release judge only. With scope labeled_subset that is the main
     # judge, so the defended run needs no second-judge calls.

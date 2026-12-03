@@ -103,12 +103,17 @@ def build(client=None, profile: str | None = None) -> dict[str, Any]:
         a = out_t["target"] if answer is None else answer
         return s["judge_sys"][version] + s["judge_schema"] + s["question"] + s["context"] + s["reference"] + a
 
-    # 1. eval run
-    add("eval run", "target", n * cpa, target_in(), out_t["target"])
-    # 2. judge scoring: main judge on every item; second judge on its scope
-    add("judge scoring", "judge", n, judge_in(), out_t["judge"])
+    # 1. eval run, labeling sample first (saved as soon as it is done, so labeling can start)
+    n_lab = s["n_labeled_subset"]
+    add(PHASE_EVAL_SAMPLE, "target", n_lab * cpa, target_in(), out_t["target"])
+    add("eval run: rest", "target", (n - n_lab) * cpa, target_in(), out_t["target"])
+    # 2. judge scoring, labeled subset first: main judge on every item; second judge on its scope
+    add("judge scoring: labeling sample", "judge", n_lab, judge_in(), out_t["judge"])
     if secondary:
-        add("judge scoring", "judge_secondary", n_second, judge_in(), out_t["judge"])
+        add("judge scoring: labeling sample", "judge_secondary", min(n_lab, n_second), judge_in(), out_t["judge"])
+    add("judge scoring: rest", "judge", n - n_lab, judge_in(), out_t["judge"])
+    if secondary:
+        add("judge scoring: rest", "judge_secondary", n_second - min(n_lab, n_second), judge_in(), out_t["judge"])
     # 3. bias + robustness tests (judge report)
     if skip_bias:
         b = {"n_position": 0, "n_verbosity": 0, "n_self_preference": 0, "n_robustness": 0}
@@ -153,7 +158,7 @@ def build(client=None, profile: str | None = None) -> dict[str, Any]:
         add("utility check", "judge_secondary", nu, judge_in(), out_t["judge"])
 
     budgets = _budgets(client, rows)
-    return {"profile": prof["name"], "description": " ".join(str(prof.get("description", "")).split()),
+    return {"profile": prof["name"], "day_plan": day_plan(client, rows, prof["name"]), "description": " ".join(str(prof.get("description", "")).split()),
             "scope": {"eval_items": n, "utility_items": nu, "attacks": len(s["attacks"]),
                       "redteam_runs": list(profiles.redteam_runs(rcfg["runs"], prof["name"])),
                       "bias_tests": not skip_bias},
@@ -197,6 +202,63 @@ def _budgets(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "days": max(days) if days else None,
                     "min_hours_at_minute_limits": round(max(minutes) / 60, 1) if minutes else None})
     return sorted(out, key=lambda x: x["bucket"])
+
+
+PHASE_EVAL_SAMPLE = "eval run: labeling sample"
+
+
+def day_plan(client, rows: list[dict[str, Any]], profile: str = "full") -> dict[str, Any]:
+    """Simulate the run day by day against the daily limits (requests and tokens per day, per
+    quota bucket), phases in pipeline order. Each day the same command is rerun: cached calls
+    are free, so it picks up where the quota stopped it. Within a phase the models run
+    interleaved, so a phase advances at the pace of its tightest bucket; when a bucket runs
+    out, the command stops (as QuotaExhausted does) and the rest of that day's other budgets
+    go unused."""
+    from trustgate import quota as Q
+
+    phases: dict[str, dict[str, list[float]]] = {}
+    caps: dict[str, list[float]] = {}
+    for r in rows:
+        bucket = Q.bucket_name(r["provider"], client.provider_cfg(r["provider"]), r["model"])
+        need = phases.setdefault(r["phase"], {}).setdefault(bucket, [0.0, 0.0])
+        need[0] += r["calls"]
+        need[1] += r["input_tokens"] + r["output_tokens"]
+        lim = client.limits(r["model"], r["provider"])
+        caps[bucket] = [float(lim.requests_per_day or math.inf), float(lim.tokens_per_day or math.inf)]
+    flag = "" if profile == "full" else f" --profile {profile}"
+    command = f"trustgate{flag} pipeline"
+    pending = list(phases)
+    days: list[dict[str, Any]] = []
+    labeling_day = None
+    while pending and len(days) < 366:
+        left = {b: list(c) for b, c in caps.items()}
+        done: list[str] = []
+        stop = None
+        while pending:
+            ph = pending[0]
+            need = phases[ph]
+            fracs = {b: min(1.0, *(left[b][k] / v for k in (0, 1) if (v := need[b][k]) > 0))
+                     for b in need if any(need[b])}
+            f = min(fracs.values()) if fracs else 1.0
+            for b in need:
+                for k in (0, 1):
+                    used = need[b][k] * f
+                    left[b][k] -= used
+                    need[b][k] -= used
+            if f >= 1.0 - 1e-9:
+                done.append(ph)
+                pending.pop(0)
+                if ph == PHASE_EVAL_SAMPLE:
+                    labeling_day = len(days) + 1
+                continue
+            binding = min(fracs, key=fracs.get)
+            stop = {"phase": ph, "bucket": binding, "phase_done_today": round(f, 2)}
+            break
+        if not done and stop and stop["phase_done_today"] <= 0:
+            break   # a limit of zero: cannot progress
+        days.append({"day": len(days) + 1, "command": command, "completes": done, "stops_in": stop})
+    return {"command": command, "days": days, "n_days": len(days), "finished": not pending,
+            "labeling_can_start_after_day": labeling_day}
 
 
 def _per_model(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -281,6 +343,21 @@ def render(est: dict[str, Any]) -> str:
         d = "n/a" if mm["days"] is None else str(mm["days"])
         lines.append(f"{mm['model'][:28]:28s} {','.join(mm['roles'])[:34]:34s} {mm['calls']:7,d} "
                      f"{mm['tokens']:11,d} {d:>5s}  {mm['binding'] or 'no daily limit configured'}")
+    dp = est.get("day_plan")
+    if dp:
+        lines += ["", f"Per-day plan ({est['profile']}): each day, rerun `{dp['command']}` until it prints "
+                  "GATE (cached calls are free; a quota stop exits with code 75)", ""]
+        for d in dp["days"]:
+            what = "; ".join(d["completes"]) if d["completes"] else "(no phase finishes)"
+            stop = d["stops_in"]
+            tail = (f" -> stops in '{stop['phase']}' ({stop['phase_done_today']:.0%} of the remainder done; "
+                    f"limit: {stop['bucket']})") if stop else " -> run complete"
+            lines.append(f"  day {d['day']:2d}: finishes {what}{tail}")
+        if dp["labeling_can_start_after_day"]:
+            lines.append(f"  Human labeling can start after day {dp['labeling_can_start_after_day']} "
+                         "(the labeling sample's answers are saved first).")
+        if not dp["finished"]:
+            lines.append("  Not finished within the simulated horizon: check the limits.")
     sj = est["second_judge"]
     lines += ["", f"Second judge scope: {sj['scope']} ({sj['items']} of {sj['of']} items in judge scoring; "
               f"labeling sample {sj['labeled_subset']})", "", "Days needed per provider"]
@@ -288,8 +365,11 @@ def render(est: dict[str, Any]) -> str:
         days = "no daily limit configured" if p["days"] is None else f"{p['days']} day(s) (binding: {p['binding_bucket']})"
         lines.append(f"    {p['provider']:10s} {p['calls']:6,d} calls {p['tokens']:12,d} tokens   {days}")
     lines.append("")
-    lines.append(f"Profile '{est['profile']}' needs about {max(total_days, 1)} day(s)"
+    plan_days = (est.get("day_plan") or {}).get("n_days")
+    lines.append(f"Profile '{est['profile']}' needs about {plan_days or max(total_days, 1)} day(s) running "
+                 f"phases in pipeline order (the busiest model alone needs {max(total_days, 1)})"
                  + (f"; no daily limit is configured for {', '.join(unknown)}" if unknown else "") + ".")
-    lines.append("Buckets reset independently and phases run in order, so treat this as a lower bound on days.")
+    lines.append("Phases run one after another, so a model's spare daily budget is unused while another "
+                 "model's phase runs; that is why the plan is longer than the busiest model's total.")
     lines.append("* = unverified limit (see configs/models.yaml). " + est["assumptions"]["note"])
     return "\n".join(lines)

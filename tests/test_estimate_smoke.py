@@ -27,7 +27,7 @@ def _with_scope(monkeypatch, scope):
 
 
 def _calls(est, phase, role):
-    return sum(r["calls"] for r in est["rows"] if r["phase"] == phase and r["role"] == role)
+    return sum(r["calls"] for r in est["rows"] if r["phase"].startswith(phase) and r["role"] == role)
 
 
 def test_estimate_reflects_labeled_subset_scope(monkeypatch):

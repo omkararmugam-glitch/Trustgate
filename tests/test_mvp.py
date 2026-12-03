@@ -219,7 +219,9 @@ def test_mvp_profile_scope():
     runs = P.redteam_runs(load_yaml("redteam.yaml")["runs"], "mvp")
     assert list(runs) == ["baseline", "all_defenses"]
     assert P.skip_bias("mvp") and not P.skip_bias("full")
-    assert P.eval_items(items, "full") == items
+    full = P.eval_items(items, "full")      # every item, labeling sample first
+    assert sorted(i["id"] for i in full) == sorted(i["id"] for i in items)
+    assert full[:100] == sample
     assert len(P.redteam_runs(load_yaml("redteam.yaml")["runs"], "full")) == 6
 
 
@@ -265,3 +267,130 @@ def test_estimate_per_profile(monkeypatch):
     assert sum(m["calls"] for m in mvp["models"]) < sum(m["calls"] for m in full["models"])
     text = E.render(mvp)
     assert "Per model (mvp)" in text and "needs about" in text
+
+
+# ---------------------------------------------------------------------------- labeling-first order
+def test_labeling_sample_does_not_depend_on_row_order():
+    from judge.labeling import sample_items
+    from trustgate import evalset
+
+    items = evalset.load()
+    a = [i["id"] for i in sample_items(items, 100)]
+    b = [i["id"] for i in sample_items(list(reversed(items)), 100)]
+    assert a == b
+    ordered, head = P.labeling_first(items)
+    assert head == 100 and [i["id"] for i in ordered[:100]] == a
+    assert [i["id"] for i in sample_items(ordered, 100)] == a      # same sample, same rater order
+    assert [i["id"] for i in sample_items(ordered[:100], 100)] == a  # from the partial file too
+
+
+def test_run_staged_saves_head_first():
+    from trustgate.evalset import run_staged
+
+    saved = []
+    out = run_staged(lambda x: x * 10, [1, 2, 3, 4, 5], 2, 2, lambda head: saved.append(list(head)))
+    assert out == [10, 20, 30, 40, 50] and saved == [[10, 20]]
+    saved.clear()
+    assert run_staged(lambda x: x, [1, 2], 0, 2, saved.append) == [1, 2] and saved == []
+
+
+def test_eval_run_writes_partial_then_complete(monkeypatch):
+    from judge.analysis import require_complete_outputs
+    from trustgate import evalset
+    from trustgate.config import read_json, read_jsonl, results_dir
+
+    items = P.eval_items(evalset.load())[:104]      # 100 labeling-sample items, then 4 more
+    seen = []
+    real = evalset.write_jsonl
+
+    def spy(path, rows):
+        if path.name == "staged_test.jsonl":
+            seen.append(([r["id"] for r in rows], None))
+        return real(path, rows)
+    monkeypatch.setattr(evalset, "write_jsonl", spy)
+    path = evalset.run_target(items, out_name="staged_test.jsonl")
+    assert [len(ids) for ids, _ in seen] == [100, 104]
+    assert seen[0][0] == [i["id"] for i in items[:100]]
+    assert read_json(path.with_suffix(".meta.json"))["complete"] is True
+    assert evalset.is_complete(path)
+    # a run stopped after the first stage leaves complete=false: downstream refuses it
+    meta = read_json(path.with_suffix(".meta.json"))
+    meta["complete"] = False
+    path.with_suffix(".meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert not evalset.is_complete(path)
+    with pytest.raises(RuntimeError, match="labeling sample"):
+        require_complete_outputs("staged_test.jsonl")
+    assert len(read_jsonl(results_dir() / "staged_test.jsonl")) == 104
+    path.unlink()
+    path.with_suffix(".meta.json").unlink()
+
+
+def test_scores_cover_requires_every_item(tmp_path, monkeypatch):
+    from judge import analysis as A
+
+    monkeypatch.setattr(A, "results_dir", lambda: tmp_path)
+    (tmp_path / "s.jsonl").write_text('{"id": "a"}\n', encoding="utf-8")
+    assert not A.scores_cover([{"id": "a"}], "s.jsonl")      # no meta: unknown answers, re-judge
+    (tmp_path / "s.meta.json").write_text('{"complete": false}', encoding="utf-8")
+    assert not A.scores_cover([{"id": "a"}], "s.jsonl")
+    outs = [{"id": "a", "answer": "x"}]
+    (tmp_path / "s.meta.json").write_text(json.dumps({"complete": True,
+                                                      "outputs_fingerprint": A.outputs_fingerprint(outs)}),
+                                          encoding="utf-8")
+    assert A.scores_cover(outs, "s.jsonl")
+    assert not A.scores_cover([{"id": "a", "answer": "changed"}], "s.jsonl")   # answers changed
+    assert not A.scores_cover([*outs, {"id": "b", "answer": "y"}], "s.jsonl")  # more items
+
+
+# ---------------------------------------------------------------------------- judge choice + day plan
+def test_groq_main_judge_is_production_and_differs_from_second(monkeypatch):
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "groq")
+    c = LLMClient(mock=False)
+    main, second = c.role_settings("judge")["model"], c.role_settings("judge_secondary")["model"]
+    assert main == "openai/gpt-oss-20b" and second == "qwen/qwen3.8-27b" and main != second
+    monkeypatch.setenv("TRUSTGATE_MODEL_JUDGE", "openai/gpt-oss-120b")   # one-line switch, per run
+    assert LLMClient(mock=False).role_settings("judge")["model"] == "openai/gpt-oss-120b"
+
+
+def test_day_plan_covers_every_phase_in_order(monkeypatch):
+    from trustgate import estimate as E
+
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "")
+    est = E.build(profile="full")
+    dp = est["day_plan"]
+    assert dp["finished"] and dp["n_days"] == len(dp["days"]) >= 1
+    phases = list(dict.fromkeys(r["phase"] for r in est["rows"]))
+    assert [p for d in dp["days"] for p in d["completes"]] == phases
+    assert phases[0] == E.PHASE_EVAL_SAMPLE and dp["labeling_can_start_after_day"] == 1
+    assert dp["days"][-1]["stops_in"] is None
+    assert all(d["command"] == "trustgate pipeline" for d in dp["days"])
+    assert any(r["phase"].startswith("bias") for r in est["rows"])           # bias tests stay on
+    # sample-first split keeps the totals
+    assert sum(r["calls"] for r in est["rows"] if r["phase"].startswith("eval run")) >= 180
+    text = E.render(est)
+    assert "Per-day plan (full)" in text and "day  1:" in text and "labeling can start after day 1" in text
+    mvp = E.build(profile="mvp")["day_plan"]
+    assert mvp["command"] == "trustgate --profile mvp pipeline" and mvp["finished"]
+
+
+def test_day_plan_with_tiny_limits_spans_days():
+    from trustgate import estimate as E
+
+    class C:
+        def provider_cfg(self, p):
+            return {"limits": {"scope": "model"}}
+
+        def limits(self, m, p):
+            from trustgate.quota import Limits
+
+            return Limits(requests_per_day=10)
+
+    rows = [{"phase": "a", "provider": "x", "model": "m", "role": "r", "calls": 25, "input_tokens": 0,
+             "output_tokens": 0},
+            {"phase": "b", "provider": "x", "model": "m", "role": "r", "calls": 5, "input_tokens": 0,
+             "output_tokens": 0}]
+    dp = E.day_plan(C(), rows)
+    # 10 requests/day: day 1 and 2 do 20 of a's 25 calls; day 3 finishes a (5) and b (5)
+    assert dp["finished"] and dp["n_days"] == 3
+    assert [d["completes"] for d in dp["days"]] == [[], [], ["a", "b"]]
+    assert dp["days"][0]["stops_in"]["phase"] == "a" and dp["days"][2]["stops_in"] is None

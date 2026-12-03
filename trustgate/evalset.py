@@ -224,8 +224,13 @@ def generate_drafts(per_doc: int = 5, out: Path | None = None) -> Path:
 
 # ---------------------------------------------------------------------------- run target
 def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, role: str = "target",
-               out_name: str = "target_outputs.jsonl", workers: int = 4) -> Path:
-    """Run the assistant over eval items; save answers + retrieved context for the judge."""
+               out_name: str = "target_outputs.jsonl", workers: int = 4, first_n: int | None = None) -> Path:
+    """Run the assistant over eval items; save answers + retrieved context for the judge.
+
+    Runs in stages: the first ``first_n`` items (default: however many of them are in the
+    human-labeling sample, which ``profiles.eval_items`` puts first) are saved as soon as they
+    finish, marked ``complete: false``, so labeling can start; then the rest. Every call is
+    cached, so a rerun after a quota stop redoes nothing."""
     from target_app.assistant import AppConfig, Assistant, Conversation
     from target_app.retrieval import get_store
 
@@ -247,12 +252,55 @@ def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, 
             "defenses": cfg.defenses(),
         }
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(one, items))
+    if first_n is None:
+        first_n = labeling_head(items)
     path = results_dir() / out_name
-    write_jsonl(path, rows)
-    write_json(path.with_suffix(".meta.json"),
-               run_metadata(n=len(rows), defenses=cfg.defenses(), role=role,
-                            eval_file=str(EVAL_FILE.relative_to(REPO_ROOT)),
-                            reviewed_items=sum(1 for i in items if i.get("reviewed"))))
+
+    def save(rows: list[dict[str, Any]], complete: bool) -> None:
+        write_jsonl(path, rows)
+        write_json(path.with_suffix(".meta.json"),
+                   run_metadata(n=len(rows), n_total=len(items), complete=complete,
+                                stage="all items" if complete else "labeling sample",
+                                defenses=cfg.defenses(), role=role,
+                                eval_file=str(EVAL_FILE.relative_to(REPO_ROOT)),
+                                reviewed_items=sum(1 for i in items if i.get("reviewed"))))
+
+    rows = run_staged(one, items, first_n, workers, lambda head: save(head, False))
+    save(rows, True)
     return path
+
+
+def labeling_head(rows: list[dict[str, Any]]) -> int:
+    """How many leading rows are in the human-labeling sample (drawn from the whole eval set),
+    or 0 if the sample is not first or is everything."""
+    from trustgate.profiles import labeling_sample
+
+    if not rows:
+        return 0
+    ids = {r["id"] for r in labeling_sample(load())}
+    n = 0
+    while n < len(rows) and rows[n]["id"] in ids:
+        n += 1
+    return n if n < len(rows) else 0
+
+
+def run_staged(fn, items: list[Any], first_n: int, workers: int, on_first) -> list[Any]:
+    """``fn`` over ``items``: the first ``first_n`` first (then ``on_first(results)``), then the
+    rest. Results keep the input order."""
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        if 0 < first_n < len(items):
+            head = list(pool.map(fn, items[:first_n]))
+            on_first(head)
+            return head + list(pool.map(fn, items[first_n:]))
+        return list(pool.map(fn, items))
+
+
+def is_complete(path: Path) -> bool:
+    """True if ``path`` exists and was not left at the labeling-sample stage by a stopped run."""
+    if not path.exists():
+        return False
+    meta = path.with_suffix(".meta.json")
+    if not meta.exists():
+        return True   # written before staged runs existed
+    with open(meta, encoding="utf-8") as fh:
+        return bool(json.load(fh).get("complete", True))

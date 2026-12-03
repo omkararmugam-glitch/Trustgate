@@ -69,13 +69,8 @@ def judging_summary(outputs: list[dict[str, Any]], scores: list[dict[str, Any]],
 def build(skip_bias: bool = False) -> dict[str, Any]:
     cfg = A.judge_cfg()
     rdir = results_dir()
-    outputs_path = rdir / "target_outputs.jsonl"
-    if not outputs_path.exists():
-        raise FileNotFoundError(f"{outputs_path} missing: run `trustgate eval run` first.")
-    outputs = read_jsonl(outputs_path)
-
-    scores_path = rdir / "judge_scores.jsonl"
-    if not scores_path.exists():
+    outputs = A.require_complete_outputs()
+    if not A.scores_cover(outputs):   # missing, stopped early, or from a smaller run: (re)judge
         A.run_judges(outputs)
     scores = A.load_judge_scores()
 

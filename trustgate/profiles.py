@@ -83,16 +83,33 @@ def stratified(rows: list[dict[str, Any]], n: int, key: str = "category", seed: 
     return [rows[i] for i in sorted(picked)]
 
 
+def labeling_sample(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from judge.labeling import sample_items
+
+    return sample_items(items, load_yaml("judge.yaml")["labeling"]["sample_size"])
+
+
+def labeling_first(items: list[dict[str, Any]], first_ids: set[str] | None = None) -> tuple[list[dict[str, Any]], int]:
+    """(items reordered so the human-labeling sample comes first, size of that head).
+
+    ``first_ids`` overrides the sample (e.g. the judge's labeled subset). Long commands run
+    and save the head first, so labeling can start while the rest is still running."""
+    if first_ids is None:
+        head = labeling_sample(items)
+        first_ids = {i["id"] for i in head}
+    else:
+        head = [i for i in items if i["id"] in first_ids]
+    return head + [i for i in items if i["id"] not in first_ids], len(head)
+
+
 def eval_items(items: list[dict[str, Any]], name: str | None = None) -> list[dict[str, Any]]:
-    """Eval items the assistant (and so both judges) runs on under this profile."""
+    """Eval items the assistant (and so both judges) runs on under this profile, the
+    human-labeling sample first."""
     prof = get(name)
     if prof.get("eval_items", "all") == "all":
-        return items
+        return labeling_first(items)[0]
     if prof["eval_items"] == "labeling_sample":
-        from judge.labeling import sample_items
-
-        lab = load_yaml("judge.yaml")["labeling"]
-        return sample_items(items, lab["sample_size"])
+        return labeling_sample(items)
     raise ValueError(f"profile {prof['name']}: eval_items must be all | labeling_sample")
 
 

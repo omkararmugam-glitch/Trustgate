@@ -34,7 +34,9 @@ def sample_items(outputs: list[dict[str, Any]], n: int = 120, seed: int = 7) -> 
         return list(outputs)
     rng = random.Random(seed)
     by_cat: dict[str, list[dict[str, Any]]] = {}
-    for o in outputs:
+    # Sorted by id within each category, so the sample does not depend on the order the rows
+    # come in (outputs are written labeling-sample first).
+    for o in sorted(outputs, key=lambda r: r["id"]):
         by_cat.setdefault(o["category"], []).append(o)
     total = len(outputs)
     picked: list[dict[str, Any]] = []

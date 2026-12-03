@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import random
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +13,14 @@ from sklearn.isotonic import IsotonicRegression
 from judge.judge import Judge, JudgeResult, dimensions, disagreement, ensemble
 from judge.labeling import list_raters, read_labels, sample_items
 from judge.metrics import agreement, mae, rmse, weighted_kappa
-from trustgate.config import load_yaml, read_jsonl, results_dir, write_jsonl
+from trustgate.config import (
+    load_yaml,
+    read_jsonl,
+    results_dir,
+    run_metadata,
+    write_json,
+    write_jsonl,
+)
 
 OVERALL = "overall"
 
@@ -107,11 +113,64 @@ def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
             row.update(secondary=b.to_dict(), ensemble=e.to_dict(), disagreement=e.extra["disagreement"])
         return row
 
-    with ThreadPoolExecutor(max_workers=cfg.get("workers", 4)) as pool:
-        rows = list(pool.map(one, outputs))
+    from trustgate.evalset import run_staged
+    from trustgate.profiles import labeling_first
+
+    # Labeled subset first, saved as soon as it is scored (judge-vs-human analyses need only
+    # it); then the rest. Calls are cached, so a rerun after a quota stop resumes.
+    ordered, first_n = labeling_first(outputs, labeled_subset_ids(outputs))
     path = results_dir() / out_name
-    write_jsonl(path, rows)
+
+    def save(rows: list[dict[str, Any]], complete: bool) -> None:
+        write_jsonl(path, rows)
+        write_json(path.with_suffix(".meta.json"),
+                   run_metadata(n=len(rows), n_total=len(outputs), complete=complete, prompt_version=pv,
+                                stage="all items" if complete else "labeled subset",
+                                outputs_fingerprint=outputs_fingerprint(outputs)))
+
+    rows = run_staged(one, ordered, first_n, cfg.get("workers", 4), lambda head: save(head, False))
+    order = {o["id"]: k for k, o in enumerate(outputs)}
+    save(sorted(rows, key=lambda r: order[r["id"]]), True)
     return path
+
+
+def outputs_fingerprint(outputs: list[dict[str, Any]]) -> str:
+    """Hash of the judged (id, answer) pairs, so scores of older answers are never reused."""
+    import hashlib
+
+    pairs = sorted((o["id"], o.get("answer", "")) for o in outputs)
+    return hashlib.sha256(json.dumps(pairs, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def scores_cover(outputs: list[dict[str, Any]], name: str = "judge_scores.jsonl") -> bool:
+    """True if ``name`` is a finished judging run of exactly these answers (every item scored).
+    Otherwise the caller re-judges; unchanged answers are cache hits, so that costs nothing."""
+    from trustgate.evalset import is_complete
+
+    path = results_dir() / name
+    if not is_complete(path):
+        return False
+    meta = path.with_suffix(".meta.json")
+    if not meta.exists():
+        return False   # no record of which answers were judged: re-judge (cache hits if unchanged)
+    with open(meta, encoding="utf-8") as fh:
+        fp = json.load(fh).get("outputs_fingerprint")
+    if fp is None or fp != outputs_fingerprint(outputs):
+        return False
+    return {o["id"] for o in outputs} <= {r["id"] for r in read_jsonl(path)}
+
+
+def require_complete_outputs(name: str = "target_outputs.jsonl") -> list[dict[str, Any]]:
+    """Target outputs, refusing a file a stopped run left at the labeling-sample stage."""
+    from trustgate.evalset import is_complete
+
+    path = results_dir() / name
+    if not path.exists():
+        raise FileNotFoundError(f"{path} missing: run `trustgate eval run` first.")
+    if not is_complete(path):
+        raise RuntimeError(f"{path} holds only the labeling sample (the run stopped early). Rerun "
+                           "`trustgate eval run` (or the same command) to finish it; finished calls are cached.")
+    return read_jsonl(path)
 
 
 def load_judge_scores(name: str = "judge_scores.jsonl") -> list[dict[str, Any]]:

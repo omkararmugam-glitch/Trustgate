@@ -84,11 +84,21 @@ providers:
     # openai/gpt-oss-120b, openai/gpt-oss-20b, qwen/qwen3.8-27b [preview], allam-2-7b).
     # Each model has its own quota, so the roles are spread over three models:
     #   target           openai/gpt-oss-120b  only model whose tool calling worked in the probe
-    #   judge            qwen/qwen3.8-27b     a different family from the assistant (no self-grading);
-    #                                         JSON output worked; tool calling failed (judges use none).
-    #                                         Groq marks it preview: "may be discontinued at short notice".
-    #   judge_secondary  openai/gpt-oss-20b   a different family from the main judge
-    # The self-preference bias test needs judge == target, so it reports "not applicable" here.
+    #   judge            openai/gpt-oss-20b   production model. Main-judge trial 2026-12-03, same 10
+    #                                         answers, json_mode strict: 0/10 invalid JSON, mean 4.87;
+    #                                         the only judge that penalised FAC-007 (answers "Yes." to
+    #                                         "is there a fee?" then says it is free). Provider prompt
+    #                                         cache works (cached_tokens reported). Caveat: same model
+    #                                         family as the target (smaller model, not the same one).
+    #   judge_secondary  qwen/qwen3.8-27b     different family from both. Same trial: 2/10 invalid
+    #                                         JSON on first try (both fixed by the repair retry), mean
+    #                                         4.93. Groq marks it PREVIEW ("may be discontinued at short
+    #                                         notice"), so it is the second judge (labeled subset only),
+    #                                         not the release judge. No prompt-cache tokens reported.
+    #   llama-3.3-70b-versatile: not offered to this key (`trustgate models -p groq`, 2026-12-03).
+    # To switch the main judge, change the `model:` on the `judge:` line below (one line); keep
+    # judge_secondary a different model. The self-preference bias test needs judge == target, so
+    # it reports "not applicable" here.
     #
     # Limits. RPD and TPM: verified 2026-12-03 from Groq's x-ratelimit-* response headers for this
     # key (limit-requests 1000, limit-tokens 8000, same for all three models). Groq refills the
@@ -122,8 +132,8 @@ providers:
       target_alt: { model: openai/gpt-oss-20b, reasoning_effort: low, temperature: null, max_tokens: 4000, fallbacks: false }
       # json_mode: strict | schema | object | off (structured output; see openai_compat.py).
       # To switch the main judge model, change only `model:` on the next line.
-      judge: { model: qwen/qwen3.8-27b, temperature: 0, max_tokens: 4000, fallbacks: false, json_mode: strict }
-      judge_secondary: { model: openai/gpt-oss-20b, reasoning_effort: medium, temperature: 0, max_tokens: 4000, fallbacks: false, json_mode: strict }
+      judge: { model: openai/gpt-oss-20b, temperature: 0, max_tokens: 4000, fallbacks: false, json_mode: strict }
+      judge_secondary: { model: qwen/qwen3.8-27b, temperature: 0, max_tokens: 4000, fallbacks: false, json_mode: strict }
       generator: { model: openai/gpt-oss-120b, reasoning_effort: medium, temperature: null, max_tokens: 16000, fallbacks: false }
 
   # -------------------------------------------------------------------------- Cerebras
