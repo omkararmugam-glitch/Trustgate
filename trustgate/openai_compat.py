@@ -83,11 +83,41 @@ def build_body(request: dict[str, Any], pcfg: dict[str, Any]) -> dict[str, Any]:
     tools = to_openai_tools(request.get("tools"))
     if tools:
         body["tools"] = tools
-    if request.get("json_schema"):
-        body["response_format"] = {"type": "json_schema", "json_schema": {
-            "name": "response", "schema": request["json_schema"],
-            "strict": bool(pcfg.get("json_schema_strict", False))}}
+    fmt = response_format(request, pcfg)
+    if fmt:
+        body["response_format"] = fmt
     return body
+
+
+JSON_MODES = ("strict", "schema", "object", "off")
+
+
+def json_mode(request: dict[str, Any], pcfg: dict[str, Any]) -> str:
+    """The structured-output mode for this request: the role's ``json_mode`` if set, else the
+    provider's ``json_schema_strict`` (strict | schema)."""
+    mode = request.get("json_mode") or ("strict" if pcfg.get("json_schema_strict") else "schema")
+    if mode not in JSON_MODES:
+        raise ValueError(f"json_mode must be one of {JSON_MODES}, got {mode!r}")
+    return mode
+
+
+def response_format(request: dict[str, Any], pcfg: dict[str, Any]) -> dict[str, Any] | None:
+    """``response_format`` for a request that wants JSON.
+
+    strict  json_schema with strict=true: constrained decoding where the model supports it
+    schema  json_schema, best effort
+    object  JSON mode: any valid JSON object (the prompt must describe the shape)
+    off     no response_format; the caller parses free text
+    """
+    if not request.get("json_schema"):
+        return None
+    mode = json_mode(request, pcfg)
+    if mode == "off":
+        return None
+    if mode == "object":
+        return {"type": "json_object"}
+    return {"type": "json_schema", "json_schema": {"name": "response", "schema": request["json_schema"],
+                                                   "strict": mode == "strict"}}
 
 
 # ---------------------------------------------------------------------------- response
@@ -102,6 +132,9 @@ def from_openai_response(data: dict[str, Any]) -> tuple[list[dict[str, Any]], st
     meta: dict[str, Any] = {"model_version": data.get("model")}
     usage = data.get("usage") or {}
     in_tok = int(usage.get("prompt_tokens", 0) or 0)
+    cached_tok = cached_prompt_tokens(usage)
+    if cached_tok is not None:
+        meta["cached_prompt_tokens"] = cached_tok
     out_tok = int(usage.get("completion_tokens", 0) or 0)
     if not choices:
         return [], "error", meta, in_tok, out_tok
@@ -134,6 +167,18 @@ def from_openai_response(data: dict[str, Any]) -> tuple[list[dict[str, Any]], st
     else:
         stop = _STOP.get(finish or "stop", f"error:{finish}")
     return blocks, stop, meta, in_tok, out_tok
+
+
+def cached_prompt_tokens(usage: dict[str, Any]) -> int | None:
+    """Prompt tokens the provider served from its prompt cache, or None if it does not say
+    (``usage.prompt_tokens_details.cached_tokens``; Groq reports it for models with caching)."""
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict) or details.get("cached_tokens") is None:
+        return None
+    try:
+        return int(details["cached_tokens"])
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------------------- errors

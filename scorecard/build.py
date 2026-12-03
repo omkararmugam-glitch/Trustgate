@@ -27,7 +27,9 @@ def collect() -> dict[str, Any]:
     jr = _read(rdir / SOURCES["judge_report"])
     util = _read(rdir / SOURCES["utility"])
     rt_release = _read(rdir / f"redteam_{release}.json")
-    rt_runs = {name: _read(rdir / f"redteam_{name}.json") for name in rt_cfg["runs"]}
+    from trustgate.profiles import redteam_runs
+
+    rt_runs = {name: _read(rdir / f"redteam_{name}.json") for name in redteam_runs(rt_cfg["runs"])}
 
     m: dict[str, Any] = {}
     sources: dict[str, str] = {}
@@ -57,6 +59,8 @@ def collect() -> dict[str, Any]:
         m["auto_judge_accuracy"] = row.get("accuracy_within1_main_judge") if row else None
         m["auto_judge_basis"] = "main judge confidence, all items"
         m["auto_judge_operating_threshold"] = op
+        m["judge_failed_items"] = jr.get("judging", {}).get("parse_errors")
+        m["judge_failure_rate"] = jr.get("judging", {}).get("failure_rate")
         sources["judge"] = f"{SOURCES['judge_report']} ({jr['meta']['mode']}, {jr['meta']['timestamp']})"
     if rt_release:
         asr = rt_release["asr"]
@@ -129,6 +133,9 @@ def to_markdown(card: dict[str, Any]) -> str:
     if m.get("asr_by_category"):
         lines += ["", "## ASR by category (release config)", "", "| Category | ASR |", "|---|---|"]
         lines += [f"| {k} | {_f(v)} |" for k, v in m["asr_by_category"].items()]
+    if m.get("judge_failed_items"):
+        lines += ["", f"> Main judge failed on {m['judge_failed_items']} item(s) (unparseable after a repair "
+                  "retry): they have no auto score and are routed to human review. See judge_report.json."]
     lines += ["", "## ASR by defense configuration", "", "| Config | ASR |", "|---|---|"]
     lines += [f"| {k} | {_f(v)} |" for k, v in m.get("asr_by_config", {}).items()]
     lines += ["", "## Sources", ""] + [f"- {k}: `{v}`" for k, v in card["sources"].items()]

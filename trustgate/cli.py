@@ -13,9 +13,19 @@ app = typer.Typer(add_completion=False, no_args_is_help=True,
 
 
 @app.callback()
-def _root(mock: bool = typer.Option(False, "--mock", help="Deterministic offline mock LLM (no cost).")):
+def _root(mock: bool = typer.Option(False, "--mock", help="Deterministic offline mock LLM (no cost)."),
+          profile: str = typer.Option(None, "--profile", envvar="TRUSTGATE_PROFILE",
+                                      help="Run profile from configs/profiles.yaml (full | mvp). "
+                                           "Default: the file's `default`.")):
     if mock:
         set_mock(True)
+    if profile:
+        from trustgate.profiles import set_active
+
+        try:
+            set_active(profile)
+        except ValueError as e:
+            raise typer.BadParameter(str(e), param_hint="--profile") from None
 
 
 @app.command()
@@ -106,10 +116,10 @@ def eval_run(
     reviewed_only: bool = typer.Option(False, help="Only items with reviewed=true."),
     workers: int = typer.Option(4),
 ) -> None:
-    """Run the assistant over the eval set -> results/target_outputs.jsonl."""
-    from trustgate import evalset
+    """Run the assistant over the profile's eval items -> <results>/target_outputs.jsonl."""
+    from trustgate import evalset, profiles
 
-    items = evalset.load()
+    items = profiles.eval_items(evalset.load())
     if reviewed_only:
         items = [i for i in items if i["reviewed"]]
     if limit:
@@ -151,12 +161,14 @@ def judge_label(rater: str = typer.Option(..., help="Your rater name, e.g. omkar
 
 
 @judge_app.command("report")
-def judge_report(skip_bias: bool = typer.Option(False, help="Skip bias/robustness experiments.")) -> None:
+def judge_report(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
+                                                help="Skip bias/robustness experiments (default: the profile's).")) -> None:
     """Agreement, calibration, escalation, bias and robustness -> results/judge_report.json + summary."""
     from judge.report import build
+    from trustgate import profiles
     from trustgate.config import results_dir
 
-    build(skip_bias=skip_bias)
+    build(skip_bias=profiles.skip_bias() if skip_bias is None else skip_bias)
     typer.echo(f"-> {results_dir() / 'judge_report.json'}\n-> {results_dir() / 'judge_summary.md'}")
 
 
@@ -245,20 +257,27 @@ def dashboard() -> None:
 
 
 @app.command()
-def pipeline(skip_bias: bool = typer.Option(False, help="Skip judge bias/robustness experiments."),
+def pipeline(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
+                                            help="Skip judge bias/robustness experiments (default: the profile's)."),
              thresholds: str = typer.Option("thresholds.yaml")) -> None:
-    """Run everything: eval run -> judge report -> red team -> utility -> scorecard."""
+    """Run everything for the active profile: eval run -> judge report -> red team -> utility -> scorecard."""
     from judge.report import build as judge_build
     from redteam.runner import run_all
     from redteam.utility import run_utility
     from scorecard.build import build as sc_build
-    from trustgate import evalset
+    from trustgate import evalset, profiles
+    from trustgate.config import results_dir
 
+    prof = profiles.get()
+    items = profiles.eval_items(evalset.load())
+    skip = prof.get("skip_bias", False) if skip_bias is None else skip_bias
+    typer.echo(f"profile {prof['name']}: {len(items)} eval items, bias tests {'off' if skip else 'on'} "
+               f"-> {results_dir()}")
     typer.echo("1/5 target app over eval set")
-    evalset.run_target(evalset.load())
+    evalset.run_target(items)
     typer.echo("2/5 judge report")
-    judge_build(skip_bias=skip_bias)
-    typer.echo("3/5 red team (all configs)")
+    judge_build(skip_bias=skip)
+    typer.echo("3/5 red team")
     run_all()
     typer.echo("4/5 utility check")
     run_utility()
@@ -285,12 +304,17 @@ def usage() -> None:
 
 
 @app.command()
-def estimate(as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table.")) -> None:
-    """Expected calls and tokens per phase vs the configured limits, and days for a full run."""
+def estimate(as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table."),
+             all_profiles: bool = typer.Option(True, "--all-profiles/--active-profile",
+                                               help="Every profile (default) or only the active one.")) -> None:
+    """Expected calls, tokens and days per model, for each run profile, vs the configured limits."""
+    from trustgate import profiles
     from trustgate.estimate import build, render
 
-    est = build()
-    typer.echo(json.dumps(est, indent=2) if as_json else render(est))
+    names = profiles.names() if all_profiles else [profiles.active_name()]
+    ests = [build(profile=n) for n in names]
+    sep = "\n\n"
+    typer.echo(json.dumps(ests, indent=2) if as_json else sep.join(render(e) for e in ests))
 
 
 @app.command()

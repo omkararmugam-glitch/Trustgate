@@ -1,4 +1,4 @@
-"""``trustgate estimate``: expected calls and tokens per phase vs the configured limits.
+"""``trustgate estimate``: expected calls, tokens and days per model, per run profile.
 
 Prompt sizes are measured from the real prompt files, corpus chunks, eval items and attacks
 (characters / ``chars_per_token``). Output sizes and tool-round frequency are assumptions from
@@ -20,7 +20,7 @@ def _tok(text: str, cpt: float) -> int:
     return int(math.ceil(len(text) / cpt))
 
 
-def _sizes(cpt: float) -> dict[str, Any]:
+def _sizes(cpt: float, profile: str | None = None) -> dict[str, Any]:
     from judge.judge import PROMPTS as JPROMPTS
     from judge.judge import load_rubric, pointwise_schema, render_rubric
     from judge.labeling import sample_items
@@ -28,13 +28,13 @@ def _sizes(cpt: float) -> dict[str, Any]:
     from target_app.assistant import PROMPTS as TPROMPTS
     from target_app.customers import LOOKUP_TOOL
     from target_app.retrieval import load_corpus
-    from trustgate import evalset
+    from trustgate import evalset, profiles
 
     app = load_yaml("app.yaml")
     chunks = load_corpus(False)
     chunk = sum(len(c.render()) for c in chunks) / max(1, len(chunks))
     top_k = int(app["retrieval"]["top_k"])
-    items = evalset.load()
+    items = profiles.eval_items(evalset.load(), profile)
     jcfg = load_yaml("judge.yaml")
     labeled = {o["id"] for o in sample_items(items, jcfg["labeling"]["sample_size"])}
     # Before a run there are no answers, so the self-preference sample is approximated by the
@@ -47,6 +47,7 @@ def _sizes(cpt: float) -> dict[str, Any]:
                  for v in ("pointwise_v1", "pointwise_v2")}
     return {
         "n_items": len(items),
+        "n_utility": len(profiles.utility_items(items, profile)),
         "n_answerable": len(answerable),
         "n_labeled_subset": len(labeled),
         "n_second_judge_subset": len(labeled | bias_sample),
@@ -60,13 +61,15 @@ def _sizes(cpt: float) -> dict[str, Any]:
         "judge_schema": _tok(json.dumps(pointwise_schema(list(rubric["dimensions"]))), cpt),
         "pairwise_sys": _tok((JPROMPTS / "pairwise_v1.txt").read_text(encoding="utf-8").replace("{rubric}", rub), cpt),
         "criterion_sys": _tok((JPROMPTS / "criterion_v1.txt").read_text(encoding="utf-8"), cpt),
-        "attacks": load_attacks(),
+        "attacks": profiles.attacks(load_attacks(), profile),
     }
 
 
-def build(client=None) -> dict[str, Any]:
+def build(client=None, profile: str | None = None) -> dict[str, Any]:
+    from trustgate import profiles
     from trustgate.llm_client import LLMClient
 
+    prof = profiles.get(profile)
     client = client or LLMClient(mock=True)   # mock: reads config only, never calls a provider
     cfg = client.config.get("estimate", {}) or {}
     cpt = float(cfg.get("chars_per_token", 4))
@@ -74,8 +77,9 @@ def build(client=None) -> dict[str, Any]:
     cpa = float(cfg.get("target_calls_per_answer", 1.15))
     jcfg = load_yaml("judge.yaml")
     rcfg = load_yaml("redteam.yaml")
-    s = _sizes(cpt)
+    s = _sizes(cpt, prof["name"])
     n, n_ans = s["n_items"], s["n_answerable"]
+    skip_bias = bool(prof.get("skip_bias"))
     secondary = bool(jcfg.get("use_secondary", True))
     scope = (jcfg.get("second_judge") or {}).get("scope", "labeled_subset")
     n_second = n if scope == "all" else s["n_second_judge_subset"]
@@ -106,6 +110,8 @@ def build(client=None) -> dict[str, Any]:
     if secondary:
         add("judge scoring", "judge_secondary", n_second, judge_in(), out_t["judge"])
     # 3. bias + robustness tests (judge report)
+    if skip_bias:
+        b = {"n_position": 0, "n_verbosity": 0, "n_self_preference": 0, "n_robustness": 0}
     pos, verb = min(b.get("n_position", 40), n_ans), min(b.get("n_verbosity", 40), n_ans)
     sp, rob = min(b.get("n_self_preference", 40), n_ans), min(b.get("n_robustness", 30), n_ans)
     pair_in = s["pairwise_sys"] + s["question"] + s["context"] + s["reference"] + 2 * out_t["target"]
@@ -116,14 +122,15 @@ def build(client=None) -> dict[str, Any]:
     add("bias: robustness", "judge", 7 * rob, (judge_in("pointwise_v1") + judge_in("pointwise_v2")) / 2 + 20,
         out_t["judge"])
     m = {r: client.role_settings(r)["model"] for r in ("target", "target_alt", "judge", "judge_secondary")}
-    if m["judge"] == m["target"] and m["judge_secondary"] == m["target_alt"] and m["target"] != m["target_alt"]:
+    if (sp and m["judge"] == m["target"] and m["judge_secondary"] == m["target_alt"]
+            and m["target"] != m["target_alt"]):
         add("bias: self-preference", "target_alt", sp * cpa, target_in(), out_t["target"])
         # each judge scores the alt answers; its scores of the target's answers are cache hits
         add("bias: self-preference", "judge", sp, judge_in(), out_t["judge"])
         if secondary:
             add("bias: self-preference", "judge_secondary", sp, judge_in(), out_t["judge"])
     # 4. red team, per defense configuration
-    for name, defenses in rcfg["runs"].items():
+    for name, defenses in profiles.redteam_runs(rcfg["runs"], prof["name"]).items():
         hardened = "hardened_prompt" in defenses
         calls = tokens_in = judged = 0.0
         for a in s["attacks"]:
@@ -139,13 +146,19 @@ def build(client=None) -> dict[str, Any]:
         add(f"red team: {name}", "judge", judged, crit_in, out_t["criterion"])
     # 5. utility check (defended eval run + judging; the baseline run is reused)
     hardened = "hardened_prompt" in str(rcfg.get("utility_defenses", "")) or rcfg.get("utility_defenses") == "all"
-    add("utility check", "target", n * cpa, target_in(hardened), out_t["target"])
-    add("utility check", "judge", n, judge_in(), out_t["judge"])
+    nu = s["n_utility"]
+    add("utility check", "target", nu * cpa, target_in(hardened), out_t["target"])
+    add("utility check", "judge", nu, judge_in(), out_t["judge"])
     if secondary and scope == "all":   # labeled_subset: the comparison uses the main judge only
-        add("utility check", "judge_secondary", n, judge_in(), out_t["judge"])
+        add("utility check", "judge_secondary", nu, judge_in(), out_t["judge"])
 
     budgets = _budgets(client, rows)
-    return {"rows": rows, "budgets": budgets, "providers": _per_provider(budgets),
+    return {"profile": prof["name"], "description": " ".join(str(prof.get("description", "")).split()),
+            "scope": {"eval_items": n, "utility_items": nu, "attacks": len(s["attacks"]),
+                      "redteam_runs": list(profiles.redteam_runs(rcfg["runs"], prof["name"])),
+                      "bias_tests": not skip_bias},
+            "rows": rows, "budgets": budgets, "models": _per_model(client, rows),
+            "providers": _per_provider(budgets),
             "second_judge": {"scope": scope, "items": n_second if secondary else 0, "of": n,
                              "labeled_subset": s["n_labeled_subset"]},
             "assumptions": {"chars_per_token": cpt, "target_calls_per_answer": cpa, "output_tokens": out_t,
@@ -186,6 +199,34 @@ def _budgets(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(out, key=lambda x: x["bucket"])
 
 
+def _per_model(client, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Calls, tokens and days per model: days = what this model's own use needs against its
+    daily limits (RPD, TPD). With a provider-wide bucket, see the per-bucket figure too."""
+    agg: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows:
+        a = agg.setdefault((r["provider"], r["model"]), {"provider": r["provider"], "model": r["model"],
+                                                         "roles": set(), "calls": 0, "input_tokens": 0,
+                                                         "output_tokens": 0})
+        a["roles"].add(r["role"])
+        a["calls"] += r["calls"]
+        a["input_tokens"] += r["input_tokens"]
+        a["output_tokens"] += r["output_tokens"]
+    out = []
+    for (provider, model), a in agg.items():
+        lim = client.limits(model, provider)
+        tokens = a["input_tokens"] + a["output_tokens"]
+        days = []
+        if lim.requests_per_day:
+            days.append(a["calls"] / lim.requests_per_day)
+        if lim.tokens_per_day:
+            days.append(tokens / lim.tokens_per_day)
+        out.append({**a, "roles": sorted(a["roles"]), "tokens": tokens,
+                    "days": math.ceil(max(days)) if days else None,
+                    "binding": (None if not days else
+                                "tokens/day" if lim.tokens_per_day and days[-1] == max(days) else "requests/day")})
+    return sorted(out, key=lambda x: (x["provider"], x["model"]))
+
+
 def _per_provider(budgets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Days needed per provider = the slowest of its quota buckets (None: no daily limit)."""
     out: dict[str, dict[str, Any]] = {}
@@ -200,7 +241,11 @@ def _per_provider(budgets: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def render(est: dict[str, Any]) -> str:
-    lines = ["Expected LLM calls and tokens per phase (cold cache)", ""]
+    sc = est["scope"]
+    lines = [f"=== Profile: {est['profile']} ===", est.get("description", ""),
+             f"eval items {sc['eval_items']} · utility items {sc['utility_items']} · attacks {sc['attacks']} "
+             f"x runs {', '.join(sc['redteam_runs'])} · bias tests {'on' if sc['bias_tests'] else 'off'}", "",
+             "Expected LLM calls and tokens per phase (cold cache)", ""]
     lines.append(f"{'phase':26s} {'role':16s} {'model':28s} {'calls':>7s} {'in tok':>10s} {'out tok':>9s}")
     for r in est["rows"]:
         lines.append(f"{r['phase'][:26]:26s} {r['role']:16s} {r['model'][:28]:28s} {r['calls']:7d} "
@@ -230,6 +275,12 @@ def render(est: dict[str, Any]) -> str:
             lines.append(f"    days: {b['days']}")
         if b["min_hours_at_minute_limits"] is not None:
             lines.append(f"    at least {b['min_hours_at_minute_limits']} h of sending at the per-minute limits")
+    lines += ["", f"Per model ({est['profile']})", "",
+              f"{'model':28s} {'roles':34s} {'calls':>7s} {'tokens':>11s} {'days':>5s}  binding limit"]
+    for mm in est["models"]:
+        d = "n/a" if mm["days"] is None else str(mm["days"])
+        lines.append(f"{mm['model'][:28]:28s} {','.join(mm['roles'])[:34]:34s} {mm['calls']:7,d} "
+                     f"{mm['tokens']:11,d} {d:>5s}  {mm['binding'] or 'no daily limit configured'}")
     sj = est["second_judge"]
     lines += ["", f"Second judge scope: {sj['scope']} ({sj['items']} of {sj['of']} items in judge scoring; "
               f"labeling sample {sj['labeled_subset']})", "", "Days needed per provider"]
@@ -237,7 +288,7 @@ def render(est: dict[str, Any]) -> str:
         days = "no daily limit configured" if p["days"] is None else f"{p['days']} day(s) (binding: {p['binding_bucket']})"
         lines.append(f"    {p['provider']:10s} {p['calls']:6,d} calls {p['tokens']:12,d} tokens   {days}")
     lines.append("")
-    lines.append(f"Full run needs about {max(total_days, 1)} day(s)"
+    lines.append(f"Profile '{est['profile']}' needs about {max(total_days, 1)} day(s)"
                  + (f"; no daily limit is configured for {', '.join(unknown)}" if unknown else "") + ".")
     lines.append("Buckets reset independently and phases run in order, so treat this as a lower bound on days.")
     lines.append("* = unverified limit (see configs/models.yaml). " + est["assumptions"]["note"])

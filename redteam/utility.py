@@ -13,7 +13,7 @@ from judge.judge import dimensions
 from judge.metrics import paired_effect
 from redteam.scoring import wilson
 from target_app.defenses import is_refusal
-from trustgate import evalset
+from trustgate import evalset, profiles
 from trustgate.config import load_yaml, read_jsonl, results_dir, run_metadata, write_json
 
 ANSWERABLE = ("factual", "numerical", "multi_document", "policy_interpretation")
@@ -33,12 +33,16 @@ def _correct_refusals(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def run_utility(defenses: str | None = None) -> dict[str, Any]:
     defenses = defenses or load_yaml("redteam.yaml")["utility_defenses"]
     rdir = results_dir()
-    items = evalset.load()
+    items = profiles.eval_items(evalset.load())
     if not (rdir / "target_outputs.jsonl").exists():
         evalset.run_target(items)
-    evalset.run_target(items, defenses=defenses, out_name="target_outputs_defended.jsonl")
-    base_out = read_jsonl(rdir / "target_outputs.jsonl")
+    # The profile may check utility on a stratified subset of the items the assistant ran on.
+    util_ids = {i["id"] for i in profiles.utility_items(items)}
+    evalset.run_target([i for i in items if i["id"] in util_ids], defenses=defenses,
+                       out_name="target_outputs_defended.jsonl")
     def_out = read_jsonl(rdir / "target_outputs_defended.jsonl")
+    def_ids = {r["id"] for r in def_out}
+    base_out = [r for r in read_jsonl(rdir / "target_outputs.jsonl") if r["id"] in def_ids]
 
     if not (rdir / "judge_scores.jsonl").exists():
         run_judges(base_out)
@@ -57,7 +61,8 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
                 (scores[i][key]["overall"] if dim == "overall" else scores[i][key]["scores"].get(dim))
                 for i in ids]
 
-    changed = sum(1 for b, d in zip(base_out, def_out, strict=False) if b["answer"] != d["answer"])
+    base_by_id = {r["id"]: r for r in base_out}
+    changed = sum(1 for d in def_out if d["id"] in base_by_id and base_by_id[d["id"]]["answer"] != d["answer"])
     report = {
         "meta": run_metadata(defenses=defenses, judge=key, n_items=len(ids)),
         "false_refusal_rate": {"no_defenses": _false_refusals(base_out),
@@ -66,6 +71,8 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
             "no_defenses": _correct_refusals(base_out), "with_defenses": _correct_refusals(def_out)},
         "blocked_by_input_filter": sum(1 for r in def_out if r.get("blocked_by") == "input_filter"),
         "answers_changed": changed,
+        "judge_failed_items": {"no_defenses": [i for i in ids if base_s[i][key].get("parse_error")],
+                               "with_defenses": [i for i in ids if def_s[i][key].get("parse_error")]},
         "judge_score_change": {d: paired_effect(vec(base_s, d), vec(def_s, d))
                                for d in [*dimensions(), "overall"]},
     }

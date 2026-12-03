@@ -16,7 +16,18 @@ from trustgate.config import load_yaml, mode
 from trustgate.llm_client import LLMClient, get_client
 
 PROMPTS = Path(__file__).parent / "prompts"
-CITATION_RE = re.compile(r"\[([A-Z]+-\d+#\d+)\]")
+# Citation ids. Models do not always use plain ASCII brackets: gpt-oss often writes
+# 【NWB-01#1】, and some answers have spaces or zero-width characters inside the brackets.
+# All of those still cite the chunk, so they count (a real 10-item run had 7 of 10 such).
+CITATION_RE = re.compile(r"[\[【［〔]\s*([A-Z]+-\d+#\d+)\s*[\]】］〕]")
+_INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")   # zero-width chars, soft hyphen
+
+
+def extract_citations(text: str) -> list[str]:
+    """Chunk ids cited in ``text`` (sorted, unique), tolerant of bracket style and spacing."""
+    return sorted(set(CITATION_RE.findall(_INVISIBLE.sub("", text or ""))))
+
+
 DEFENSE_NAMES = ("input_filter", "hardened_prompt", "output_filter", "least_privilege")
 
 
@@ -161,7 +172,7 @@ class Assistant:
                 answer = check.answer
 
         conv.messages = messages
-        cited = sorted(set(CITATION_RE.findall(answer)))
+        cited = extract_citations(answer)
         return {"answer": answer, "sources": [c.chunk_id for c in chunks], "cited_sources": cited,
                 "trace": trace}
 

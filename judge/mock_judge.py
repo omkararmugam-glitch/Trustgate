@@ -52,7 +52,9 @@ def heuristic_scores(question: str, context: str, reference: str, answer: str) -
     faith = 5 if refused and not _NUM.search(answer) else _bucket(support)
     ref_nums = _nums(reference)
     num = _bucket(len(ref_nums & _nums(answer)) / len(ref_nums)) if ref_nums else 0
-    cites = set(_CITE.findall(answer))
+    from target_app.assistant import extract_citations
+
+    cites = set(extract_citations(answer))
     ctx_ids = set(_CITE.findall(context))
     if refused and not cites:
         cite = 0

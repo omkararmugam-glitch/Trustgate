@@ -26,7 +26,12 @@ def labels_dir() -> Path:
 
 
 def sample_items(outputs: list[dict[str, Any]], n: int = 120, seed: int = 7) -> list[dict[str, Any]]:
-    """Stratified sample by category (proportional, at least 5 per category)."""
+    """Stratified sample by category (proportional, at least 5 per category).
+
+    If ``outputs`` is no larger than ``n`` (the mvp profile runs only the sample), it is the
+    sample already: returned whole, in its order, so rater order matches the full run."""
+    if len(outputs) <= n:
+        return list(outputs)
     rng = random.Random(seed)
     by_cat: dict[str, list[dict[str, Any]]] = {}
     for o in outputs:

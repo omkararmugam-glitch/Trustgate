@@ -13,6 +13,7 @@ __pycache__/
 results/mock/
 # Full per-attack traces can be large; summaries in results/ are tracked
 results/traces/
+results/*/traces/
 
 # Local review scratch bundles
 review_bundle*.txt

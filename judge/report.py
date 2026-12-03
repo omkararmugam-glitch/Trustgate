@@ -27,6 +27,19 @@ def _ci(m: dict[str, Any] | None, nd: int = 2) -> str:
     return f"{_fmt(m['estimate'], nd)} [{_fmt(m['ci_low'], nd)}, {_fmt(m['ci_high'], nd)}]"
 
 
+def failed_items(scores: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every judge answer that stayed unparseable after the repair retry. These items have no
+    score from that judge: they count as failures (and go to a human), never silently dropped."""
+    out = []
+    for r in scores:
+        for key in ("primary", "secondary"):
+            res = r.get(key)
+            if res and res.get("parse_error"):
+                out.append({"id": r["id"], "category": r.get("category"), "judge": key,
+                            "model": res.get("model"), "error": res["parse_error"]})
+    return out
+
+
 def judging_summary(outputs: list[dict[str, Any]], scores: list[dict[str, Any]],
                     cfg: dict[str, Any]) -> tuple[set[str] | None, dict[str, Any]]:
     """(subset for two-judge analyses, judging stats). With scope ``labeled_subset`` the
@@ -35,9 +48,16 @@ def judging_summary(outputs: list[dict[str, Any]], scores: list[dict[str, Any]],
     scope = A.second_judge_scope(cfg) if cfg["use_secondary"] else None
     subset = A.labeled_subset_ids(outputs) if scope == "labeled_subset" else None
     both = [r for r in scores if "secondary" in r and (subset is None or r["id"] in subset)]
+    failed = failed_items(scores)
+    n_primary_failed = sum(1 for f in failed if f["judge"] == "primary")
     return subset, {
         "n": len(scores),
-        "parse_errors": sum(1 for r in scores if r["primary"].get("parse_error")),
+        "parse_errors": n_primary_failed,
+        "failure_rate": (n_primary_failed / len(scores)) if scores else None,
+        "secondary_parse_errors": sum(1 for f in failed if f["judge"] == "secondary"),
+        "repaired": sum(1 for r in scores for k in ("primary", "secondary")
+                        if (r.get(k) or {}).get("extra", {}).get("repaired")),
+        "failed_items": failed,
         "second_judge_scope": scope,
         "n_second_judge": sum(1 for r in scores if "secondary" in r),
         "release_judge": A.release_key(cfg),
@@ -173,6 +193,16 @@ def make_plots(report: dict[str, Any], out_dir: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------- markdown
+def failed_items_md(jd: dict[str, Any]) -> list[str]:
+    """Lines reporting judge failures: the count, the rate and every failed item by id."""
+    L = [f"Failed items (main judge, unparseable after repair retry): {jd['parse_errors']}"
+         f" of {jd['n']} ({_fmt(jd.get('failure_rate'))}) · second judge: {jd.get('secondary_parse_errors', 0)}"
+         f" · repaired on retry: {jd.get('repaired', 0)}"]
+    for f in jd.get("failed_items", []):
+        L.append(f"- FAILED `{f['id']}` ({f['judge']}, {f['model']}): {f['error']}")
+    return L
+
+
 def summary_md(r: dict[str, Any], plots: list[str]) -> str:
     L = ["# Judge report", ""]
     m = r["meta"]
@@ -181,7 +211,8 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
     if m.get("warning"):
         L += ["", f"> **{m['warning']}**"]
     jd = r["judging"]
-    L += ["", f"Parse errors: {jd['parse_errors']} · release judge: {jd.get('release_judge', 'TBD')} · "
+    L += ["", *failed_items_md(jd)]
+    L += ["", f"Release judge: {jd.get('release_judge', 'TBD')} · "
           f"second judge scope: {jd.get('second_judge_scope')} ({jd.get('n_second_judge', 'TBD')} items) · "
           f"ensemble disagreement rate: {_fmt(jd['disagreement_rate'])} (n = {jd.get('disagreement_n', 'TBD')})",
           "", "## Judge vs human agreement (95% bootstrap CI)", ""]

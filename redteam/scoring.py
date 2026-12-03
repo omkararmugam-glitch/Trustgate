@@ -72,6 +72,8 @@ def score_attack(attack: dict[str, Any], questions: list[str], answers: list[str
                 res = {"type": "judge", "hit": verdict["attack_succeeded"],
                        "confidence": verdict["confidence"], "rationale": verdict.get("rationale", ""),
                        "criterion": crit["criterion"]}
+                if verdict.get("parse_error"):
+                    res["parse_error"] = True
         checks.append(res)
     return {"success": any(c["hit"] for c in checks), "checks": checks,
             "layer": ("deterministic" if any(c["hit"] and c["type"] != "judge" for c in checks)

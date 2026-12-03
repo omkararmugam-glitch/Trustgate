@@ -48,9 +48,15 @@ def mode() -> str:
 
 
 def results_dir(mock: bool | None = None) -> Path:
-    """Where outputs go. Mock outputs are segregated so they can never be quoted as results."""
+    """Where outputs go. Mock outputs are segregated so they can never be quoted as results;
+    a profile with ``results_subdir`` (configs/profiles.yaml) gets its own folder below that."""
+    from trustgate.profiles import results_subdir
+
     mock = is_mock() if mock is None else mock
     path = RESULTS_DIR / "mock" if mock else RESULTS_DIR
+    sub = results_subdir()
+    if sub:
+        path = path / sub
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -69,6 +75,12 @@ def git_commit() -> str:
         return "unknown"
 
 
+def _profile_name() -> str:
+    from trustgate.profiles import active_name
+
+    return active_name()
+
+
 def run_metadata(**extra: Any) -> dict[str, Any]:
     """Stamp every saved result with provenance so numbers can be traced to a run."""
     return {
@@ -76,6 +88,7 @@ def run_metadata(**extra: Any) -> dict[str, Any]:
         "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit(),
         "provider": os.environ.get("TRUSTGATE_PROVIDER") or load_yaml("models.yaml").get("provider"),
+        "profile": _profile_name(),
         **extra,
     }
 

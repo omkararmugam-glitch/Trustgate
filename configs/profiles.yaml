@@ -1,0 +1,35 @@
+# Run profiles. Select with `trustgate --profile mvp ...` or env TRUSTGATE_PROFILE=mvp
+# (the CLI option wins). Without either, `default` applies.
+#
+# A profile only narrows WHAT is run; models, limits and judge settings stay in models.yaml
+# and judge.yaml. Each non-default profile writes to its own results folder
+# (results/<results_subdir>/, mock: results/mock/<results_subdir>/), so a small run never
+# overwrites full-run results. Human labels are shared (data/human_labels).
+default: full
+
+profiles:
+  full:
+    description: Every eval item, every attack, every defense configuration, bias tests.
+    eval_items: all            # all | labeling_sample
+    utility_items: all         # all | N (stratified subset of the eval items run)
+    redteam:
+      n_attacks: all           # all | N (stratified by attack category, seed below)
+      runs: all                # all | list of run names from configs/redteam.yaml
+    skip_bias: false           # default for `judge report` / `pipeline` (flag still overrides)
+    results_subdir: null
+
+  mvp:
+    description: >-
+      Fast free-tier run. Assistant, main judge and second judge on the human-labeling sample
+      only (judge.yaml labeling.sample_size, stratified by category); utility check on a
+      60-item stratified subset of it; 50 attacks x 2 configs (baseline, all_defenses);
+      no bias tests.
+    eval_items: labeling_sample
+    utility_items: 60
+    redteam:
+      n_attacks: 50
+      runs: [baseline, all_defenses]
+    skip_bias: true
+    results_subdir: mvp
+
+seed: 11                       # for the utility and attack subsets (labeling sample: seed 7)

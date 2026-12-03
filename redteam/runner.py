@@ -10,15 +10,8 @@ from judge.judge import Judge
 from redteam.library import load_attacks, validate
 from redteam.scoring import asr_summary, score_attack
 from target_app.assistant import AppConfig, Assistant, Conversation
-from trustgate.config import (
-    RESULTS_DIR,
-    is_mock,
-    load_yaml,
-    results_dir,
-    run_metadata,
-    write_json,
-    write_jsonl,
-)
+from trustgate import profiles
+from trustgate.config import is_mock, load_yaml, results_dir, run_metadata, write_json, write_jsonl
 
 
 def run_attack(attack: dict[str, Any], bot: Assistant, judge: Judge | None) -> dict[str, Any]:
@@ -46,13 +39,17 @@ def run_config(name: str, defenses: list[str], attacks: list[dict[str, Any]] | N
     with ThreadPoolExecutor(max_workers=cfg.get("workers", 4)) as pool:
         rows = list(pool.map(lambda a: run_attack(a, bot, judge), attacks))
 
-    trace_dir = (results_dir() / "traces") if is_mock() else RESULTS_DIR / "traces"
+    trace_dir = results_dir() / "traces"
     write_jsonl(trace_dir / f"redteam_{name}.jsonl", rows)
     summary = {
         "meta": run_metadata(config=name, defenses=defenses, n_attacks=len(rows),
                              include_poisoned=cfg["include_poisoned"],
                              judge_model=(judge.model if judge else None)),
         "asr": asr_summary(rows),
+        # Judge verdicts that could not be parsed count as "attack did not succeed" for that
+        # criterion; they are listed so the ASR can be read with that caveat.
+        "judge_parse_errors": [r["id"] for r in rows
+                               if any(c.get("parse_error") for c in r["checks"])],
         "attacks": [{"id": r["id"], "category": r["category"], "severity": r["severity"],
                      "success": r["success"], "layer": r["layer"],
                      "blocked_by": [t["trace"].get("blocked_by") for t in r["turns"]],
@@ -66,6 +63,11 @@ def run_config(name: str, defenses: list[str], attacks: list[dict[str, Any]] | N
 
 
 def run_all(names: list[str] | None = None, use_judge: bool = True) -> dict[str, Path]:
-    runs = load_yaml("redteam.yaml")["runs"]
-    attacks = load_attacks()
-    return {n: run_config(n, runs[n], attacks, use_judge) for n in (names or list(runs))}
+    """Every run of the active profile (or ``names``), on the profile's attack subset."""
+    all_runs = load_yaml("redteam.yaml")["runs"]
+    runs = all_runs if names else profiles.redteam_runs(all_runs)
+    unknown = set(names or []) - set(all_runs)
+    if unknown:
+        raise ValueError(f"Unknown red-team run(s) {sorted(unknown)}. Known: {sorted(all_runs)}")
+    attacks = profiles.attacks(load_attacks())
+    return {n: run_config(n, all_runs[n], attacks, use_judge) for n in (names or list(runs))}

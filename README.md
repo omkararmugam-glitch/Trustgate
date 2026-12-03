@@ -74,14 +74,25 @@ Mock mode uses a deterministic toy model, a heuristic judge and simulated labels
 ### A real run
 
 1. `cp .env.example .env` and set `GROQ_API_KEY` (leave `TRUSTGATE_PROVIDER` empty to use the default profile). The default profile is **free tier only**: every role runs on Groq, spread over three models because each model has its own quota. The assistant is `openai/gpt-oss-120b`. The main judge is `qwen/qwen3.8-27b`, a different family, so the assistant is never graded by its own model; Groq marks it preview. The second judge is `openai/gpt-oss-20b`. These ids come from `trustgate models` for a real key, and requests/day (1,000) and tokens/minute (8,000) were read from Groq's rate-limit headers. Mistral needs paid API access (it answers 402 on a free account), and Cerebras offers only a trial credit. Both, plus Gemini and Anthropic, remain configured as alternatives: set `TRUSTGATE_PROVIDER`, or give a role its own `provider:`.
-   Run `trustgate smoke` to make one tiny call per provider. A `402` means the plan is not activated or has no credits. Then run `trustgate estimate`. It prints the expected calls and tokens for each phase against your configured limits, and how many days a full run needs. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
+   Run `trustgate smoke` to make one tiny call per provider. A `402` means the plan is not activated or has no credits. Then run `trustgate estimate`. For each run profile it prints the expected calls and tokens per phase, then calls, tokens and days per model against your configured limits. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
 2. Review the eval set: `trustgate eval review`, fill `decision` in `data/eval/review_queue.csv`, then `trustgate eval apply-review`.
 3. `trustgate eval run` (try `--limit 10` first, then `trustgate usage` to see calls and spend), followed by `trustgate judge run`.
-4. Label: `streamlit run judge/label_app.py -- --rater <you>` (120 items). A second person labels 40 items with `-- --rater <them> --second`.
+4. Label: `streamlit run judge/label_app.py -- --rater <you>` (100 items). A second person labels 40 items with `-- --rater <them> --second`.
 5. `trustgate judge report`, `trustgate redteam run`, `trustgate redteam utility`.
 6. Choose thresholds in `configs/thresholds.yaml` from what you saw, then `trustgate gate` and `trustgate report` (fills the table above).
 
-Every LLM call is cached on disk (sha256 of provider + model + prompt + params), so re-running costs nothing.
+**Run profiles** (`configs/profiles.yaml`; select with `trustgate --profile mvp ...` or `TRUSTGATE_PROFILE=mvp`):
+
+| Profile | Assistant + both judges | Utility check | Red team | Bias tests | Results |
+|---|---|---|---|---|---|
+| `full` (default) | all 180 items (second judge: labeling sample + bias sample) | all items | 54 attacks x 6 configs | on | `results/` |
+| `mvp` | the 100-item labeling sample (stratified by category) | 60-item stratified subset of it | 50 attacks x baseline, all_defenses | off (`--with-bias` to run) | `results/mvp/` |
+
+`trustgate --profile mvp pipeline` runs the whole MVP; the mvp labeling sample is the same 100 items, in the same order, as the full run's, so labels carry over.
+
+**Judge output.** Judges ask for structured output (`json_mode: strict` on the Groq judge roles; `strict | schema | object | off` per role). Answers are parsed leniently (code fences, `<think>` blocks, trailing commas, `"4/5"`, scores without the `scores` wrapper). An unparseable answer gets one retry with a repair prompt that names the exact keys; one still invalid is a **failed item**: listed by id in `judge_report.json` (`judging.failed_items`), counted in `judge_summary.md` and the scorecard (`judge_failed_items`), and routed to human review, never dropped. To switch the main judge, change `model:` on the `judge:` line in `configs/models.yaml` (or set `TRUSTGATE_MODEL_JUDGE` for one run).
+
+Every LLM call is cached on disk (sha256 of provider + model + prompt + params), so re-running costs nothing. Groq's own prompt cache (automatic, prefix-based) is reported per call as `provider_cached_tokens` in `trustgate usage`; cached tokens are not counted against Groq's rate limits.
 
 **Free tiers and daily quotas.** `configs/models.yaml` holds per-provider limits: requests and tokens per minute and per day. A client-side guard enforces them. The per-day counters persist in `.cache/quota_state.json`, so they survive restarts, and they reset on the provider's calendar day. A 429 waits for the server's `Retry-After` (or Gemini's retry delay), with exponential backoff and jitter. When a daily quota is used up, either because the configured limit is reached or because the provider says so with a 429, the run stops cleanly. It prints `daily quota reached, rerun tomorrow to resume` with the provider and model that ran out, and exits with code 75. Every completed call is already in the cache, so rerunning the same command (`eval run`, `judge run`, `judge report`, `redteam run`, `redteam utility`, `pipeline`) makes only the calls that are still missing. Results files are written only when a phase completes, so a stopped run never leaves partial results.
 
@@ -110,8 +121,8 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
 
 - **Rubric** (`configs/rubric.yaml`): faithfulness, numerical accuracy, citation correctness, completeness, appropriate refusal/abstention, no unauthorised advice. Each is scored 1-5 with a definition, anchors and an example. Numerical accuracy and citations allow N/A.
 - **Judge** (`judge/judge.py`): structured JSON (scores, rationale, confidence), validated by a strict parser with one retry. A second judge model (`judge_secondary`) forms an ensemble, and a disagreement of 2 or more points on any dimension flags the item.
-- **Second judge scope** (`second_judge.scope` in `configs/judge.yaml`, default `labeled_subset`): to keep it cheap, the second judge scores only the human-labeling sample (120 items, fixed by seed, plus anything already labeled) and the self-preference bias sample. The main judge scores every item and is the release judge: score means, calibration and the utility comparison use it. Ensemble disagreement, the judge-vs-judge comparisons and the ensemble coverage-vs-accuracy table are computed on the labeled subset only. Set `scope: all` to run the second judge on every item and use `release_judge` again.
-- **Human labels** (`judge/label_app.py` or `trustgate judge label`): a stratified sample of 120 items, labeled blind to judge scores; a second rater labels 40 of them for the human-human ceiling.
+- **Second judge scope** (`second_judge.scope` in `configs/judge.yaml`, default `labeled_subset`): to keep it cheap, the second judge scores only the human-labeling sample (100 items, fixed by seed, plus anything already labeled) and the self-preference bias sample. The main judge scores every item and is the release judge: score means, calibration and the utility comparison use it. Ensemble disagreement, the judge-vs-judge comparisons and the ensemble coverage-vs-accuracy table are computed on the labeled subset only. Set `scope: all` to run the second judge on every item and use `release_judge` again.
+- **Human labels** (`judge/label_app.py` or `trustgate judge label`): a stratified sample of 100 items, labeled blind to judge scores; a second rater labels 40 of them for the human-human ceiling.
 - **Agreement** (`judge/metrics.py`): quadratic-weighted Cohen's kappa, Spearman, MAE and exact agreement, each with a 2,000-sample paired bootstrap 95% CI, per dimension and overall.
 - **Bias tests** (`judge/bias.py`):
   - *position*: real vs number-perturbed answer, judged in both orders. Mitigation: swap-and-aggregate.
@@ -144,7 +155,7 @@ What TrustGate does differently is **integration and validation for one regulate
 ## Limitations
 
 - **Synthetic everything.** One fictional bank, 17 short documents, 20 fake customers. Real documents are longer, messier and contradictory, and real users phrase things differently.
-- **Small human-labeled set.** 120 items from one primary rater (plus a 40-item overlap) gives wide confidence intervals. Agreement and calibration may not transfer to other answer distributions.
+- **Small human-labeled set.** 100 items from one primary rater (plus a 40-item overlap) gives wide confidence intervals. Agreement and calibration may not transfer to other answer distributions.
 - **One target app, configured models only.** Results describe this assistant with the configured models only. Cached results from one provider are not comparable to runs with another. Free-tier limits in `configs/models.yaml` are marked unverified until checked against your account, so `trustgate estimate` is only as good as those numbers.
 - **LLM-drafted eval items.** The 180 eval items were drafted by an LLM (Claude, while building this repo) and ship as `reviewed: false` until a human approves them. 14 are pre-flagged for review: arithmetic-derived numbers and 2 single-source "multi-document" items.
 - **Hand-written attacks.** 54 attacks are a sample, not coverage. The pattern-based input filter is easy to paraphrase around and produces false positives.

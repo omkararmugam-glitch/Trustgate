@@ -13,7 +13,8 @@ second_judge:
 disagreement_threshold: 2        # any dimension differing by >= this flags disagreement
 
 labeling:
-  sample_size: 120               # items for the primary human rater (stratified by category)
+  sample_size: 100               # items for the primary human rater (stratified by category, seed 7);
+                                 # also the item set of the mvp profile (configs/profiles.yaml)
   second_rater_n: 40             # first N of the sample, for human-human agreement
   primary_rater: null            # null = first rater alphabetically
 

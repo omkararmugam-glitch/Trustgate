@@ -451,6 +451,8 @@ class LLMClient:
             request["thinking_level"] = s.get("thinking_level")
         else:
             request["reasoning_effort"] = s.get("reasoning_effort")
+            if json_schema and s.get("json_mode"):   # only when set, so other cache keys stay
+                request["json_mode"] = s["json_mode"]
         return request
 
     def complete(
@@ -536,9 +538,18 @@ class LLMClient:
             except BaseException:
                 guard.after_response(ticket, 0)
                 raise
-            guard.after_response(ticket, resp.input_tokens + resp.output_tokens)
+            guard.after_response(ticket, self._rate_counted_tokens(provider, resp))
             return resp
         raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
+
+    def _rate_counted_tokens(self, provider: str, resp: LLMResponse) -> int:
+        """Tokens this response counts against the TPM/TPD quotas. With the provider flag
+        ``cached_tokens_exempt_from_limits`` (Groq: "cached tokens do not count towards your
+        rate limits"), prompt tokens served from the provider's cache are left out."""
+        total = resp.input_tokens + resp.output_tokens
+        if self.provider_cfg(provider).get("cached_tokens_exempt_from_limits"):
+            total -= int((resp.meta or {}).get("cached_prompt_tokens") or 0)
+        return max(0, total)
 
     def _backoff(self, attempt: int, base: float, cap: float) -> float:
         return min(cap, base * 2 ** (attempt - 1)) * (0.5 + random.random())
@@ -897,6 +908,8 @@ class LLMClient:
             "cached": resp.cached,
             "stop_reason": resp.stop_reason,
         }
+        if not resp.cached and (resp.meta or {}).get("cached_prompt_tokens") is not None:
+            row["provider_cached_tokens"] = resp.meta["cached_prompt_tokens"]
         with self._lock, open(self.usage_log, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
 
@@ -911,7 +924,8 @@ def _strip_gemini(msg: dict[str, Any]) -> dict[str, Any]:
 def usage_summary(path=None) -> dict[str, Any]:
     """Aggregate the usage log: calls, cache hits, tokens and spend per model."""
     path = path or (CACHE_DIR / "usage.jsonl")
-    summary: dict[str, Any] = {"calls": 0, "cache_hits": 0, "cost_usd": 0.0, "by_model": {}}
+    summary: dict[str, Any] = {"calls": 0, "cache_hits": 0, "cost_usd": 0.0,
+                               "provider_cached_tokens": 0, "by_model": {}}
     if not path.exists():
         return summary
     with open(path, encoding="utf-8") as fh:
@@ -921,8 +935,12 @@ def usage_summary(path=None) -> dict[str, Any]:
             summary["cache_hits"] += int(row.get("cached", False))
             summary["cost_usd"] += row.get("cost_usd", 0.0)
             m = summary["by_model"].setdefault(row["model"], {"calls": 0, "input_tokens": 0,
-                                                              "output_tokens": 0, "cost_usd": 0.0})
+                                                              "output_tokens": 0, "cost_usd": 0.0,
+                                                              "provider_cached_tokens": 0})
             m["calls"] += 1
+            pc = int(row.get("provider_cached_tokens", 0) or 0)
+            m["provider_cached_tokens"] += pc
+            summary["provider_cached_tokens"] += pc
             m["input_tokens"] += row.get("input_tokens", 0)
             m["output_tokens"] += row.get("output_tokens", 0)
             m["cost_usd"] += row.get("cost_usd", 0.0)
