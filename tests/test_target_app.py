@@ -102,3 +102,32 @@ def test_multi_turn_conversation_keeps_history():
     bot.ask("What is the overdraft fee per item?", conv)
     bot.ask("And the returned item fee?", conv)
     assert sum(1 for m in conv.messages if m["role"] == "user") == 2
+
+
+def test_vector_store_falls_back_when_faiss_is_half_loaded(monkeypatch, caplog):
+    """Windows Application Control can block faiss's DLL: `import faiss` then yields a module
+    without IndexFlatIP. Retrieval must fall back to exact numpy search, same ranking."""
+    import logging
+    import sys
+    import types
+
+    import numpy as np
+
+    from target_app import retrieval as R
+
+    rng = np.random.default_rng(0)
+    vecs = rng.normal(size=(12, 8)).astype(np.float32)
+    vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+    chunks = [R.Chunk(f"NWB-01#{i}", "NWB-01", "t", "h", f"text {i}", "p") for i in range(12)]
+    query = vecs[3] + 0.1 * vecs[7]
+
+    monkeypatch.setitem(sys.modules, "faiss", types.ModuleType("faiss"))   # no IndexFlatIP
+    monkeypatch.setattr(R, "_FALLBACK_WARNED", False)
+    caplog.set_level(logging.WARNING)
+    store = R.VectorStore(chunks, vecs)
+    assert store.index is None and "numpy search" in caplog.text
+    got = [c.chunk_id for c, _ in store.search(query, 4)]
+    expected = [chunks[i].chunk_id for i in np.argsort(-(vecs @ query))[:4]]
+    assert got == expected and got[0] == "NWB-01#3"
+    R.VectorStore(chunks, vecs)
+    assert caplog.text.count("numpy search") == 1                            # warned once

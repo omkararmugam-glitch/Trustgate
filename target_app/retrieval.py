@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import os
 import re
@@ -144,6 +145,18 @@ def make_embedder(cfg: dict | None = None):
 
 
 # ---------------------------------------------------------------------------- vector store
+_FALLBACK_WARNED = False
+
+
+def _warn_numpy_fallback(err: BaseException) -> None:
+    global _FALLBACK_WARNED
+    if not _FALLBACK_WARNED and not isinstance(err, ModuleNotFoundError):   # not installed: silent
+        _FALLBACK_WARNED = True
+        logging.getLogger("trustgate.retrieval").warning(
+            "FAISS unavailable (%s: %s); using exact numpy search instead (same results).",
+            type(err).__name__, str(err)[:160])
+
+
 class VectorStore:
     """Inner-product search over L2-normalised vectors. Uses FAISS when installed."""
 
@@ -155,8 +168,12 @@ class VectorStore:
 
             self.index = faiss.IndexFlatIP(self.vectors.shape[1])
             self.index.add(self.vectors)
-        except ImportError:  # pragma: no cover - numpy fallback
+        except (ImportError, AttributeError, OSError) as e:
+            # Not installed, or installed but its native library cannot load (e.g. Windows
+            # Application Control blocks _swigfaiss and `import faiss` returns a half-loaded
+            # module). Exact numpy search gives the same ranking; fine at this corpus size.
             self.index = None
+            _warn_numpy_fallback(e)
 
     def search(self, query_vec: np.ndarray, k: int) -> list[tuple[Chunk, float]]:
         k = min(k, len(self.chunks))
