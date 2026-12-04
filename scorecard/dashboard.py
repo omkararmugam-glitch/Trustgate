@@ -19,6 +19,7 @@ import pandas as pd
 import streamlit as st
 
 from trustgate.config import read_json, results_dir, set_mock
+from trustgate.display import md_escape as esc  # dynamic text: no "$...$" LaTeX in markdown
 
 if "--mock" in sys.argv[1:]:
     set_mock(True)
@@ -28,7 +29,7 @@ st.set_page_config(page_title="TrustGate scorecard", layout="wide")
 rdir = results_dir()
 path = rdir / "scorecard.json"
 if not path.exists():
-    st.error(f"No scorecard at {path}. Run `trustgate scorecard` first.")
+    st.error(f"No scorecard at {esc(path)}. Run `trustgate scorecard` first.")
     st.stop()
 card = read_json(path)
 gate = card["gate"]
@@ -41,10 +42,10 @@ if gate["passed"]:
     st.success("✅ PASS: all release thresholds met", icon=None)
 else:
     failed = [c["metric"] for c in gate["checks"] if c["status"] == "FAIL"]
-    st.error(f"❌ FAIL: {len(failed)} check(s) failed: {', '.join(failed)}")
-st.caption(f"{card['meta']['timestamp']} · commit {card['meta']['git_commit']} · thresholds "
-           f"{card['meta']['thresholds_file']} · release config {card['release_config']} · "
-           f"quality measured on {m.get('quality_measured_on', 'n/a')}")
+    st.error(f"❌ FAIL: {len(failed)} check(s) failed: {esc(', '.join(failed))}")
+st.caption(esc(f"{card['meta']['timestamp']} · commit {card['meta']['git_commit']} · thresholds "
+               f"{card['meta']['thresholds_file']} · release config {card['release_config']} · "
+               f"quality measured on {m.get('quality_measured_on', 'n/a')}"))
 
 
 def fmt(v, pct=False):
