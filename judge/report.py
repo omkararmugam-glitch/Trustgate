@@ -11,6 +11,7 @@ from judge import bias as B
 from judge.judge import dimensions
 from judge.labeling import list_raters, sample_items, second_rater_subset, simulate_labels
 from trustgate.config import is_mock, read_jsonl, results_dir, run_metadata, write_json
+from trustgate.safe_io import atomic_write_text
 
 BLUE, ORANGE, INK, INK2, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6"
 
@@ -112,7 +113,7 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
 
     write_json(rdir / "judge_report.json", report)
     plots = make_plots(report, rdir / "plots")
-    (rdir / "judge_summary.md").write_text(summary_md(report, plots), encoding="utf-8")
+    atomic_write_text(rdir / "judge_summary.md", summary_md(report, plots))
     return report
 
 

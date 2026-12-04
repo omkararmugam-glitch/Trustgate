@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from trustgate.config import load_yaml, read_json, results_dir, run_metadata, write_json
+from trustgate.safe_io import append_text, atomic_write_text
 
 SOURCES = {
     "judge_report": "judge_report.json",
@@ -104,12 +105,12 @@ def build(thresholds_file: str = "thresholds.yaml") -> dict[str, Any]:
     card = {"meta": run_metadata(thresholds_file=thresholds_file), **collected, "gate": gate}
     rdir = results_dir()
     write_json(rdir / "scorecard.json", card)
-    (rdir / "scorecard.md").write_text(to_markdown(card), encoding="utf-8")
-    with open(rdir / "scorecard_history.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"timestamp": card["meta"]["timestamp"], "git_commit": card["meta"]["git_commit"],
-                             "passed": gate["passed"],
-                             **{k: v for k, v in collected["metrics"].items() if isinstance(v, int | float)}})
-                 + "\n")
+    atomic_write_text(rdir / "scorecard.md", to_markdown(card))
+    append_text(rdir / "scorecard_history.jsonl",
+                json.dumps({"timestamp": card["meta"]["timestamp"], "git_commit": card["meta"]["git_commit"],
+                            "passed": gate["passed"],
+                            **{k: v for k, v in collected["metrics"].items() if isinstance(v, int | float)}})
+                + "\n", strict=True)
     return card
 
 

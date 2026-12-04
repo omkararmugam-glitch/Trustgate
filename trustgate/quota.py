@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
+import logging
 import threading
 import time
 from collections import deque
@@ -27,6 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from trustgate.errors import QUOTA_MESSAGE, QuotaExhausted
+from trustgate.safe_io import atomic_write_text
+
+# Process-wide: every read-modify-write of any quota state file holds this lock, so threads
+# (and several store objects for one file) never interleave a change and its save.
+STATE_LOCK = threading.RLock()
+log = logging.getLogger("trustgate.quota")
 
 LIMIT_KEYS = ("requests_per_minute", "requests_per_day", "tokens_per_minute", "tokens_per_day")
 
@@ -104,8 +110,10 @@ class DailyUsageStore:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
-        self._lock = threading.Lock()
-        self._data: dict[str, dict[str, Any]] = self._load()
+        self._lock = STATE_LOCK
+        self.save_failures = 0          # consecutive failed saves (counters stay in memory)
+        with self._lock:
+            self._data: dict[str, dict[str, Any]] = self._load()
 
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
@@ -115,12 +123,26 @@ class DailyUsageStore:
         except (OSError, json.JSONDecodeError):
             return {}
 
-    def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(self._data, fh, indent=1, sort_keys=True)
-        os.replace(tmp, self.path)
+    def _save(self) -> bool:
+        """Write the counters (atomic, retried). Never raises: if the file stays locked (OneDrive,
+        antivirus), the counters stay in memory, a warning is logged once per failure streak,
+        and the next update saves again. While failing, fewer tries are made per update so a
+        stuck file cannot slow every request."""
+        text = json.dumps(self._data, indent=1, sort_keys=True)
+        try:
+            ok = atomic_write_text(self.path, text, strict=False, tries=10 if not self.save_failures else 3,
+                                   warn=not self.save_failures)
+        except Exception as e:  # noqa: BLE001 - bookkeeping must never stop a run
+            log.warning("quota state save failed: %s", e)
+            ok = False
+        if ok:
+            if self.save_failures:
+                log.warning(
+                    "quota state saved again after %d failed attempt(s)", self.save_failures)
+            self.save_failures = 0
+        else:
+            self.save_failures += 1
+        return ok
 
     def _bucket(self, bucket: str, day: str) -> dict[str, Any]:
         b = self._data.get(bucket)

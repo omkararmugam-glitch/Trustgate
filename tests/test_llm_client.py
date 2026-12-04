@@ -38,7 +38,7 @@ def test_cache_roundtrip_avoids_second_call(tmp_path, monkeypatch):
     client = LLMClient(mock=False, cache_dir=tmp_path)
     calls = {"n": 0}
 
-    def fake_call(request):
+    def fake_call(request, cache_key=None):
         calls["n"] += 1
         return LLMResponse(content=[{"type": "text", "text": "ok"}], model=request["model"],
                            stop_reason="end_turn", input_tokens=10, output_tokens=5, cost_usd=0.1)

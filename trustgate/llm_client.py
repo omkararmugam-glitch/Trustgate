@@ -45,6 +45,9 @@ from trustgate import quota as Q
 from trustgate.config import CACHE_DIR, is_mock, load_yaml
 from trustgate.errors import LLMError, ProviderError, QuotaExhausted
 from trustgate.quota import RateLimiter
+from trustgate.safe_io import append_text, atomic_write_text
+
+log = logging.getLogger("trustgate.llm")
 
 __all__ = ["LLMClient", "LLMError", "LLMResponse", "QuotaExhausted", "RateLimiter", "cache_key",
            "get_client", "redact", "usage_summary"]
@@ -487,8 +490,9 @@ class LLMClient:
             self._log_usage(role, resp, request["provider"])
             return resp
 
-        resp = self._call_with_retries(request)
-        self._cache_put(key, resp.to_dict())
+        resp = self._call_with_retries(request, cache_key=key)   # cached inside, before bookkeeping
+        if self.use_cache and not self._cache_path(key).exists():   # e.g. a test double
+            self._cache_put(key, resp.to_dict())
         self._log_usage(role, resp, request["provider"])
         return resp
 
@@ -498,7 +502,7 @@ class LLMClient:
         return (int(r.get("max_attempts", 5)), float(r.get("base_delay_s", 2.0)),
                 float(r.get("max_delay_s", 60.0)), float(r.get("max_retry_after_s", 300.0)))
 
-    def _call_with_retries(self, request: dict[str, Any]) -> LLMResponse:
+    def _call_with_retries(self, request: dict[str, Any], cache_key: str | None = None) -> LLMResponse:
         """Quota guard + one provider call, retried on transient errors.
 
         Every attempt (retries included) counts as a request against the quotas, as providers
@@ -538,7 +542,15 @@ class LLMClient:
             except BaseException:
                 guard.after_response(ticket, 0)
                 raise
-            guard.after_response(ticket, self._rate_counted_tokens(provider, resp))
+            # A paid-for answer is saved first; quota bookkeeping comes after and can never
+            # discard it (a locked state file, e.g. under OneDrive, only costs a warning).
+            if cache_key is not None:
+                self._cache_put(cache_key, resp.to_dict())
+            try:
+                guard.after_response(ticket, self._rate_counted_tokens(provider, resp))
+            except Exception as e:  # noqa: BLE001
+                log.warning("quota bookkeeping failed after a successful %s call (%s); response kept",
+                            provider, e)
             return resp
         raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
 
@@ -852,7 +864,10 @@ class LLMClient:
         except Exception as e:   # anything else (SDK quirks): report, never raise
             out.update(outcome="other", detail=f"{type(e).__name__}: {e}")
         finally:
-            guard.after_response(ticket, tokens)
+            try:
+                guard.after_response(ticket, tokens)
+            except Exception as e:  # noqa: BLE001 - bookkeeping never hides the smoke result
+                log.warning("quota bookkeeping failed after smoke call: %s", e)
         out["detail"] = redact(out["detail"])[:300]
         return out
 
@@ -887,13 +902,14 @@ class LLMClient:
                 return None  # unreadable entry: treat as a miss and overwrite
         return None
 
-    def _cache_put(self, key: str, value: dict[str, Any]) -> None:
-        path = self._cache_path(key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(value, fh, ensure_ascii=False)
-        os.replace(tmp, path)
+    def _cache_put(self, key: str, value: dict[str, Any]) -> bool:
+        """Save a response (atomic, retried). Never raises: an unsaved entry is only a future
+        cache miss, while the response itself is still returned to the caller."""
+        try:
+            return atomic_write_text(self._cache_path(key), json.dumps(value, ensure_ascii=False), strict=False)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not cache LLM response %s: %s", key[:12], e)
+            return False
 
     def _log_usage(self, role: str, resp: LLMResponse, provider: str | None = None) -> None:
         self.usage_log.parent.mkdir(parents=True, exist_ok=True)
@@ -910,8 +926,10 @@ class LLMClient:
         }
         if not resp.cached and (resp.meta or {}).get("cached_prompt_tokens") is not None:
             row["provider_cached_tokens"] = resp.meta["cached_prompt_tokens"]
-        with self._lock, open(self.usage_log, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row) + "\n")
+        try:
+            append_text(self.usage_log, json.dumps(row) + "\n", strict=False)   # locked + retried
+        except Exception as e:  # noqa: BLE001 - the usage log must never stop a run
+            log.warning("could not write usage log: %s", e)
 
 
 def _strip_gemini(msg: dict[str, Any]) -> dict[str, Any]:

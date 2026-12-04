@@ -17,6 +17,12 @@ def _root(mock: bool = typer.Option(False, "--mock", help="Deterministic offline
           profile: str = typer.Option(None, "--profile", envvar="TRUSTGATE_PROFILE",
                                       help="Run profile from configs/profiles.yaml (full | mvp). "
                                            "Default: the file's `default`.")):
+    from trustgate.config import REPO_ROOT
+    from trustgate.safe_io import synced_folder_warning
+
+    warning = synced_folder_warning(REPO_ROOT)
+    if warning:   # a warning, not an error: writes are retried, the run continues
+        typer.echo(warning, err=True)
     if mock:
         set_mock(True)
     if profile:

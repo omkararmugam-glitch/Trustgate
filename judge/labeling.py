@@ -73,11 +73,16 @@ def write_label(rater: str, item_id: str, scores: dict[str, int | None], notes: 
     existing = read_labels(rater)
     existing[item_id] = {"item_id": item_id, "rater": rater, "notes": notes,
                          "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), **scores}
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=["item_id", "rater", *dims, "notes", "timestamp"])
-        w.writeheader()
-        for row in existing.values():
-            w.writerow({**row, **{d: ("NA" if row.get(d) is None else row[d]) for d in dims}})
+    import io
+
+    from trustgate.safe_io import atomic_write_text
+
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=["item_id", "rater", *dims, "notes", "timestamp"])
+    w.writeheader()
+    for row in existing.values():
+        w.writerow({**row, **{d: ("NA" if row.get(d) is None else row[d]) for d in dims}})
+    atomic_write_text(path, buf.getvalue(), newline="")   # a label file is never half-written
 
 
 def list_raters() -> list[str]:

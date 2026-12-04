@@ -352,7 +352,7 @@ def escalation_report(scores: list[dict[str, Any]], subset_ids: set[str] | None 
 
 def save_calibration(cal: dict[str, Any]) -> Path:
     path = results_dir() / "judge_calibration.json"
-    path.write_text(json.dumps(cal, indent=2), encoding="utf-8")
+    write_json(path, cal)
     return path
 
 

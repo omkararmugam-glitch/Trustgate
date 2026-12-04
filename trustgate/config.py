@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = REPO_ROOT / "configs"
 DATA_DIR = REPO_ROOT / "data"
 RESULTS_DIR = REPO_ROOT / "results"
+NEWLINE = chr(10)
 CACHE_DIR = REPO_ROOT / ".cache"
 
 try:  # load .env if present; never required
@@ -94,9 +95,10 @@ def run_metadata(**extra: Any) -> dict[str, Any]:
 
 
 def write_json(path: Path, obj: Any) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, indent=2, ensure_ascii=False, default=str)
+    """Atomic, retried write (see safe_io); raises only if the file stays locked."""
+    from trustgate.safe_io import atomic_write_text
+
+    atomic_write_text(path, json.dumps(obj, indent=2, ensure_ascii=False, default=str))
     return path
 
 
@@ -106,10 +108,10 @@ def read_json(path: Path) -> Any:
 
 
 def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        for row in rows:
-            fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    """Atomic, retried write (see safe_io); raises only if the file stays locked."""
+    from trustgate.safe_io import atomic_write_text
+
+    atomic_write_text(path, "".join(json.dumps(r, ensure_ascii=False, default=str) + NEWLINE for r in rows))
     return path
 
 
