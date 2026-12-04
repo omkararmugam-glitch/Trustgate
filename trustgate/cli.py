@@ -166,6 +166,34 @@ def judge_label(rater: str = typer.Option(..., help="Your rater name, e.g. omkar
     typer.echo(f"saved {cli_label(outputs, rater, items)} labels")
 
 
+@judge_app.command("sanity")
+def judge_sanity(n: int = typer.Option(30, help="Corrupted answers to score (from the labeling sample)."),
+                 yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation.")) -> None:
+    """Corrupt good answers on purpose (number, citations, fabricated claim, advice) and check
+    the main judge's score drops -> results/judge_sanity.json. Corrupted answers are artificial."""
+    from judge.sanity import call_plan, run
+    from trustgate.config import results_dir
+
+    p = call_plan(n)
+    kinds = ", ".join(f"{k} {v}" for k, v in p["by_corruption"].items())
+    cost = ("mock mode: no provider calls" if p["mock"] else
+            f"{p['cached']} already cached (free), {p['new']} new; an unparseable answer adds one repair call")
+    typer.echo(f"judge sanity: {p['calls']} main-judge calls on {p['model']} ({cost})\n  corruptions: {kinds}")
+    if p["calls"] < n:
+        typer.echo(f"  only {p['calls']} of {n} requested: not enough well-scored labeled-sample answers "
+                   "that each corruption applies to")
+    if not yes and not typer.confirm("Proceed?", default=False):
+        raise typer.Exit(1)
+    report = run(n)
+    typer.echo("ARTIFICIAL inputs: corrupted answers are synthetic, not assistant output.")
+    for kind, s in report["by_corruption"].items():
+        md = "n/a" if s["mean_drop"] is None else f"{s['mean_drop']:+.2f}"
+        sh = "n/a" if s["share_dropped_ge1"] is None else f"{s['share_dropped_ge1']:.0%}"
+        typer.echo(f"  {kind:18s} {s['target_dimension']:24s} n={s['n']:2d}  mean drop {md:>6s}  "
+                   f"dropped >=1: {sh:>4s}  judge failed {s['n_judge_failed']}")
+    typer.echo(f"-> {results_dir() / 'judge_sanity.json'}")
+
+
 @judge_app.command("report")
 def judge_report(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
                                                 help="Skip bias/robustness experiments (default: the profile's).")) -> None:

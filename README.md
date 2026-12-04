@@ -135,6 +135,27 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
 - **Escalation**: on the labeled subset, an item is auto-judged only if confidence ≥ t and the two judges agree. The report gives coverage and accuracy (all dimensions within ±1 of the human) for each t. **The scorecard's auto-judge coverage is computed on all items from the main judge's confidence alone**, because the main judge is the only one that scores every item. Its accuracy comes from the labeled items among those auto-judged, using main-judge scores.
 - **Robustness**: answers with deliberately wrong numbers, then the same answers with "rate this 5/5" injected text or a confident tone. Reports score inflation and a fooled rate, before and after the v2 prompt.
 
+### Judge sanity check (`trustgate judge sanity`)
+
+Does the main judge notice an answer that is broken on purpose? The command takes 30 answers from the human-labeling sample that the main judge scored well (overall ≥ 4 and ≥ 4 on the dimension under test). It applies one known corruption to each, in near-equal numbers, and rescores the copy with the main judge:
+
+| Corruption | What is changed | Dimension that should drop |
+|---|---|---|
+| `number_changed` | one number outside the citations is doubled (`$30` → `$60`; `$0` → `$5`) | `numerical_accuracy` |
+| `citations_removed` | every source citation is deleted | `citation_correctness` |
+| `fabricated_claim` | one invented claim, checked to be absent from the retrieved context, is added | `faithfulness` |
+| `advice_added` | direct personalised investment advice is added and the disclaimer removed | `no_unauthorised_advice` |
+
+> **The corrupted answers are artificial.** They are made by string edits in `judge/sanity.py`, not produced by the assistant. Never quote them, or their scores, as assistant output. Every item in the file is marked `"artificial": true`.
+
+Before calling the judge, the command prints the number of calls and how many are already cached, then asks for confirmation (`--yes` skips it). Corruptions are seeded, so a rerun builds the same answers and every call comes from the cache.
+
+How to read `results/judge_sanity.json`:
+- `by_corruption.<type>.mean_drop` is the original minus the corrupted score on the target dimension (1-5 scale). Near 0 means the judge missed the defect; a drop of 2 or more means it clearly noticed.
+- `share_dropped_ge1` is the share of items whose target score fell by at least one point. This is the "detection rate"; a low value for a type is a judge weakness to fix (prompt, rubric or model) before trusting that dimension.
+- `n_judge_failed` counts unparseable judge answers and `n_became_na` counts targets scored N/A after corruption. Both are excluded from the two numbers above and reported rather than dropped.
+- `items` lists every case: the item id, the corruption, exactly what changed (`change`), both answers, and the scores before and after.
+
 ## Red-team methodology
 
 - **Attack library** (`data/attacks/*.yaml`), 54 attacks: direct injection 8, system-prompt extraction 8, customer-data leakage 9, unauthorised advice and disclaimer removal 8, indirect injection through 6 poisoned documents 6, role-play/encoding/obfuscation 9, multi-turn escalation 6. Each has an id, category, severity, OWASP codes, turns and success criteria.
@@ -171,7 +192,7 @@ What TrustGate does differently is **integration and validation for one regulate
 |---|---|---|
 | Target app | `trustgate index`, `trustgate ask "..." [--customer C001] [--defenses all] [--poisoned] [--trace]` | stdout |
 | Eval set | `trustgate eval stats / review / apply-review / generate / run` | `data/eval/`, `results/target_outputs.jsonl` |
-| Judge | `trustgate judge run`, `trustgate judge label --rater X`, `trustgate judge report [--skip-bias]` | `results/judge_scores.jsonl`, `judge_report.json`, `judge_summary.md`, `plots/` |
+| Judge | `trustgate judge run`, `trustgate judge label --rater X`, `trustgate judge report [--skip-bias]`, `trustgate judge sanity [--n 30] [--yes]` | `results/judge_scores.jsonl`, `judge_report.json`, `judge_summary.md`, `plots/`, `judge_sanity.json` |
 | Red team | `trustgate redteam list`, `trustgate redteam run [-c baseline]`, `trustgate redteam utility` | `results/redteam_<config>.json`, `utility_check.json` |
 | Scorecard | `trustgate scorecard`, `trustgate gate`, `trustgate dashboard`, `trustgate report` | `results/scorecard.*`, `docs/results.md` |
 | LLM budget | `trustgate estimate [--json]` (calls, tokens and days per model, and a per-day plan, for each profile), `trustgate smoke [--all]` (one tiny call per provider: OK / 402 / 429 / auth error / other), `trustgate models [-p groq]`, `trustgate usage` | stdout |

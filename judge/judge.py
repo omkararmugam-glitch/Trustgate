@@ -246,6 +246,17 @@ class Judge:
     def model(self) -> str:
         return self.client.role_settings(self.role)["model"]
 
+    def is_cached(self, item: dict[str, Any], answer: str | None = None) -> bool:
+        """True if scoring this answer is a disk-cache hit (no provider call). Mock: False."""
+        if self.client.mock:
+            return False
+        from trustgate.llm_client import cache_key
+
+        req = self.client.build_request(self.role, self.system,
+                                        [{"role": "user", "content": format_case(item, answer, self.use_reference)}],
+                                        json_schema=pointwise_schema(self.dims))
+        return self.client._cache_get(cache_key(req)) is not None
+
     def score(self, item: dict[str, Any], answer: str | None = None) -> JudgeResult:
         """Score one item. ``answer`` overrides item['answer'] (used by bias/robustness tests)."""
         case = format_case(item, answer, self.use_reference)
