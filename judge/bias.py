@@ -62,7 +62,12 @@ def _answerable(outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             and o.get("answer") and not o.get("blocked_by")]
 
 
-def _pmap(fn, items, workers=4):
+def _pmap(fn, items, workers=None):
+    if workers is None:
+        from judge.analysis import judge_cfg
+        from trustgate.llm_client import auto_workers
+
+        workers = auto_workers(["judge", "judge_secondary", "target_alt"], judge_cfg().get("workers"))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(fn, items))
 

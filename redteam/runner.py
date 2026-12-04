@@ -36,7 +36,10 @@ def run_config(name: str, defenses: list[str], attacks: list[dict[str, Any]] | N
         raise ValueError("Invalid attack library:\n" + "\n".join(errors))
     bot = Assistant(AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"]))
     judge = Judge("judge") if use_judge else None
-    with ThreadPoolExecutor(max_workers=cfg.get("workers", 4)) as pool:
+    from trustgate.llm_client import auto_workers
+
+    workers = auto_workers(["target", "judge"] if use_judge else ["target"], cfg.get("workers"))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         rows = list(pool.map(lambda a: run_attack(a, bot, judge), attacks))
 
     trace_dir = results_dir() / "traces"

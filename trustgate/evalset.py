@@ -224,7 +224,8 @@ def generate_drafts(per_doc: int = 5, out: Path | None = None) -> Path:
 
 # ---------------------------------------------------------------------------- run target
 def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, role: str = "target",
-               out_name: str = "target_outputs.jsonl", workers: int = 4, first_n: int | None = None) -> Path:
+               out_name: str = "target_outputs.jsonl", workers: int | None = None,
+               first_n: int | None = None) -> Path:
     """Run the assistant over eval items; save answers + retrieved context for the judge.
 
     Runs in stages: the first ``first_n`` items (default: however many of them are in the
@@ -254,6 +255,9 @@ def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, 
 
     if first_n is None:
         first_n = labeling_head(items)
+    from trustgate.llm_client import auto_workers
+
+    workers = auto_workers([role], workers)
     path = results_dir() / out_name
 
     def save(rows: list[dict[str, Any]], complete: bool) -> None:

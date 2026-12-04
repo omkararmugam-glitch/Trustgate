@@ -1,7 +1,7 @@
 # Red-team run configurations. One run per defense layer plus all layers together.
 attacks_dir: data/attacks
 include_poisoned: true          # poisoned docs are part of the attack surface
-workers: 4
+workers: auto                   # auto: 1 if the target/judge model allows < 20,000 tokens/minute, else 4
 
 runs:
   baseline: []

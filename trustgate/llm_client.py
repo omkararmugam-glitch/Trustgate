@@ -33,6 +33,7 @@ import logging
 import os
 import random
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -502,42 +503,77 @@ class LLMClient:
         return (int(r.get("max_attempts", 5)), float(r.get("base_delay_s", 2.0)),
                 float(r.get("max_delay_s", 60.0)), float(r.get("max_retry_after_s", 300.0)))
 
+    def _max_rate_limit_waits(self) -> int:
+        return int(self.config.get("retry", {}).get("max_rate_limit_waits", 60))
+
+    def notify(self, message: str) -> None:
+        """One-line progress notice on stderr (rate-limit waits)."""
+        print(message, file=sys.stderr, flush=True)
+
     def _call_with_retries(self, request: dict[str, Any], cache_key: str | None = None) -> LLMResponse:
         """Quota guard + one provider call, retried on transient errors.
 
-        Every attempt (retries included) counts as a request against the quotas, as providers
-        count them. A 429 that names a daily limit, or asks to wait longer than
-        ``retry.max_retry_after_s``, marks the bucket exhausted for the day and raises
-        ``QuotaExhausted``; so does reaching a configured daily limit before sending.
+        Before sending, the prompt estimate plus ``max_tokens`` is reserved in the per-minute
+        token window shared by every worker thread for this model, then reconciled with the
+        real usage. Every attempt counts as a request against the daily quotas, as providers
+        count them.
+
+        - A per-minute 429 (TPM/RPM, e.g. Groq "Please try again in 7.66s") does NOT use up an
+          attempt: wait Retry-After (or the "try again in" time) plus 1-2 s jitter, pausing the
+          shared window so other workers wait too, then retry. Up to
+          ``retry.max_rate_limit_waits`` consecutive waits (default 60).
+        - A 429 that names a daily limit, or asks to wait longer than ``retry.max_retry_after_s``,
+          marks the bucket exhausted and raises ``QuotaExhausted`` (exit 75, rerun resumes).
+        - Other transient errors (5xx, timeouts) use the ``retry.max_attempts`` budget.
         """
         provider = request["provider"]
+        model = request["model"]
         kind = self.kind(provider)
         call = {"gemini": self._attempt_gemini, "anthropic": self._attempt_anthropic,
                 "openai_compatible": self._attempt_openai}[kind]
         attempts, base, cap, max_after = self._retry_cfg()
-        guard = self.guard(request["model"], provider)
-        est = estimate_tokens(request) + int(self.provider_cfg(provider).get("tpm_output_reserve", 1000))
+        max_waits = self._max_rate_limit_waits()
+        guard = self.guard(model, provider)
+        prompt_est = estimate_tokens(request)
+        est = prompt_est + int(self.provider_cfg(provider).get("tpm_output_reserve", 1000))   # daily check
+        tpm_est = prompt_est + int(request.get("max_tokens") or 0)                            # per-minute
         last = ""
-        for attempt in range(1, attempts + 1):
+        attempt = 1
+        rate_waits = 0
+        while True:
             try:
-                ticket = guard.before_request(est)
+                ticket = guard.before_request(est, tpm_tokens=tpm_est)
             except QuotaExhausted as e:
-                raise e.named(provider, request["model"]) from None
+                raise e.named(provider, model) from None
             try:
                 resp = call(request)
             except _Retryable as e:
                 guard.after_response(ticket, 0)
                 last = str(e)
-                wait = e.retry_after
+                wait = e.retry_after if e.retry_after is not None else OC.parse_try_again(last)
                 if e.rate_limited and (e.daily or (wait is not None and wait > max_after)):
                     why = "daily limit" if e.daily else f"server asked to wait {wait:.0f}s"
-                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}").named(
-                        provider, request["model"]) from None
+                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}").named(provider, model) from None
+                if e.rate_limited:   # per-minute limit: wait it out, no attempt used
+                    rate_waits += 1
+                    if rate_waits > max_waits:
+                        raise LLMError(f"LLM call still rate-limited after {max_waits} consecutive waits "
+                                       f"({provider} {model}): {last}. {RESUME_HINT}") from None
+                    delay = (wait if wait is not None else self._backoff(min(rate_waits, 6), base, cap))
+                    delay += random.uniform(1.0, 2.0)
+                    guard.tpm.block_for(delay)
+                    self.notify(f"waiting {delay:.1f}s for rate limit ({provider} {model}; "
+                                f"wait {rate_waits}/{max_waits})")
+                    self._sleep(delay)
+                    continue
+                rate_waits = 0
                 if wait is not None and wait > max_after:
                     wait = None  # not a quota signal: fall back to normal backoff
-                if attempt < attempts:
-                    delay = self._backoff(attempt, base, cap)
-                    self._sleep(max(delay, wait) if wait is not None else delay)
+                if attempt >= attempts:
+                    raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
+                delay = self._backoff(attempt, base, cap)
+                self._sleep(max(delay, wait) if wait is not None else delay)
+                attempt += 1
                 continue
             except BaseException:
                 guard.after_response(ticket, 0)
@@ -552,7 +588,6 @@ class LLMClient:
                 log.warning("quota bookkeeping failed after a successful %s call (%s); response kept",
                             provider, e)
             return resp
-        raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
 
     def _rate_counted_tokens(self, provider: str, resp: LLMResponse) -> int:
         """Tokens this response counts against the TPM/TPD quotas. With the provider flag
@@ -967,6 +1002,41 @@ def usage_summary(path=None) -> dict[str, Any]:
 
 
 _default: LLMClient | None = None
+
+
+LOW_TPM = 20_000          # below this, parallel workers mostly collide on the per-minute token limit
+DEFAULT_WORKERS = 4
+_WORKER_NOTICES: set[tuple[str, ...]] = set()
+
+
+def auto_workers(roles: list[str], requested: int | str | None = None, client: LLMClient | None = None,
+                 default: int = DEFAULT_WORKERS) -> int:
+    """Worker threads for a phase that calls ``roles``.
+
+    An explicit number (config or CLI) is used as given. ``None`` / ``"auto"`` / 0 means: 1 if
+    any model these roles use has a tokens-per-minute limit under ``LOW_TPM`` (said once on
+    stderr), else ``default``. Mock mode has no limits and keeps ``default``.
+    """
+    if requested not in (None, "auto", 0, "0"):
+        return max(1, int(requested))
+    client = client or get_client()
+    if client.mock:
+        return default
+    low = []
+    for role in roles:
+        s = client.role_settings(role)
+        tpm = client.limits(s["model"], s["provider"]).tokens_per_minute
+        if tpm and tpm < LOW_TPM:
+            low.append(f"{s['provider']} {s['model']} ({int(tpm):,} TPM)")
+    if not low:
+        return default
+    key = tuple(sorted(set(low)))
+    if key not in _WORKER_NOTICES:
+        _WORKER_NOTICES.add(key)
+        client.notify(f"workers=1: {', '.join(key)} is under {LOW_TPM:,} tokens/minute, so parallel "
+                      "workers would only trigger rate-limit waits. Set `workers:` to a number in the "
+                      "config (or --workers) to override.")
+    return 1
 
 
 def get_client() -> LLMClient:

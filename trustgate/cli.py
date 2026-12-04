@@ -120,7 +120,7 @@ def eval_run(
     out_name: str = typer.Option("target_outputs.jsonl"),
     limit: int = typer.Option(0, help="Only the first N items (0 = all)."),
     reviewed_only: bool = typer.Option(False, help="Only items with reviewed=true."),
-    workers: int = typer.Option(4),
+    workers: int = typer.Option(0, help="Parallel calls; 0 = auto (1 if a model's TPM is under 20,000)."),
 ) -> None:
     """Run the assistant over the profile's eval items -> <results>/target_outputs.jsonl."""
     from trustgate import evalset, profiles

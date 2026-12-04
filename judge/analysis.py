@@ -128,7 +128,11 @@ def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
                                 stage="all items" if complete else "labeled subset",
                                 outputs_fingerprint=outputs_fingerprint(outputs)))
 
-    rows = run_staged(one, ordered, first_n, cfg.get("workers", 4), lambda head: save(head, False))
+    from trustgate.llm_client import auto_workers
+
+    roles = ["judge", "judge_secondary"] if secondary else ["judge"]
+    workers = auto_workers(roles, cfg.get("workers"))
+    rows = run_staged(one, ordered, first_n, workers, lambda head: save(head, False))
     order = {o["id"]: k for k, o in enumerate(outputs)}
     save(sorted(rows, key=lambda r: order[r["id"]]), True)
     return path

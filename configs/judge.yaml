@@ -38,4 +38,4 @@ bootstrap:
   n_boot: 2000
   seed: 0
 
-workers: 4
+workers: auto                    # auto: 1 if a judge model allows < 20,000 tokens/minute, else 4

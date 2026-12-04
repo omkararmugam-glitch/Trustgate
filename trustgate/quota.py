@@ -223,6 +223,16 @@ class TokenWindow:
         self._clock, self._sleep = clock, sleep
         self._entries: deque[list[float]] = deque()   # [timestamp, tokens]
         self._lock = threading.Lock()
+        self._blocked_until = 0.0
+
+    def block_for(self, seconds: float) -> None:
+        """The server said the per-minute budget is spent (429): no thread reserves until then."""
+        with self._lock:
+            self._blocked_until = max(self._blocked_until, self._clock() + max(0.0, seconds))
+
+    def used(self) -> float:
+        with self._lock:
+            return self._used(self._clock())
 
     def _used(self, now: float) -> float:
         while self._entries and now - self._entries[0][0] >= self.window:
@@ -235,13 +245,16 @@ class TokenWindow:
         while True:
             with self._lock:
                 now = self._clock()
-                used = self._used(now)
-                # A single request bigger than the whole budget is let through on an empty window.
-                if used + tokens <= self.max or not self._entries:
-                    entry = [now, float(tokens)]
-                    self._entries.append(entry)
-                    return entry
-                delay = self.window - (now - self._entries[0][0]) + 0.01
+                if now < self._blocked_until:            # server-side 429: everyone waits
+                    delay = self._blocked_until - now
+                else:
+                    used = self._used(now)
+                    # A single request bigger than the whole budget is let through on an empty window.
+                    if used + tokens <= self.max or not self._entries:
+                        entry = [now, float(tokens)]
+                        self._entries.append(entry)
+                        return entry
+                    delay = self.window - (now - self._entries[0][0]) + 0.01
             self._sleep(delay)
 
     def settle(self, entry: list[float] | None, actual_tokens: int) -> None:
@@ -287,11 +300,16 @@ class QuotaGuard:
             raise self._exhaust(day, f"tokens_per_day {snap['tokens']}/{tpd} used")
         return day
 
-    def before_request(self, est_tokens: int) -> Ticket:
-        """Wait for per-minute capacity, then count the request against today's quota."""
+    def before_request(self, est_tokens: int, tpm_tokens: int | None = None) -> Ticket:
+        """Wait for per-minute capacity, then count the request against today's quota.
+
+        ``tpm_tokens`` (default ``est_tokens``) is reserved in the shared per-minute token window
+        before sending: the prompt estimate plus ``max_tokens``, as providers such as Groq count
+        it. ``after_response`` replaces the reservation with the real usage. The daily check
+        uses ``est_tokens``, so a large ``max_tokens`` does not end the day early."""
         self.check_daily(est_tokens)
         self.rpm.acquire()
-        entry = self.tpm.reserve(est_tokens)
+        entry = self.tpm.reserve(est_tokens if tpm_tokens is None else tpm_tokens)
         day = self.check_daily(est_tokens)   # another thread may have used the last slot meanwhile
         self.store.add(self.bucket, day, requests=1)
         return Ticket(self.bucket, day, entry)

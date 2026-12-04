@@ -239,5 +239,19 @@ def schema_failure(resp: Any) -> str | None:
     return None
 
 
+_TRY_AGAIN = re.compile(r"try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)", re.I)
+_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+
+
+def parse_try_again(message: str) -> float | None:
+    """Seconds from a message such as Groq's "Please try again in 7.66s" (also "1m2.5s",
+    "450ms", "2h3m"). None if the message has no such hint."""
+    m = _TRY_AGAIN.search(message or "")
+    if not m:
+        return None
+    scale = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+    return sum(float(v) * scale[u] for v, u in _DURATION_PART.findall(m.group(1)))
+
+
 def is_daily_limit(message: str) -> bool:
     return bool(DAILY_RE.search(message or ""))

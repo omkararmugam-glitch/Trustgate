@@ -242,6 +242,8 @@ retry:
   base_delay_s: 2.0
   max_delay_s: 60.0
   max_retry_after_s: 300     # a 429 asking to wait longer = quota used up: stop; rerun resumes from cache
+  max_rate_limit_waits: 60   # per-minute 429s (TPM/RPM) wait Retry-After + 1-2 s and do NOT use attempts;
+                             # give up only after this many consecutive waits for one call
 
 # Assumptions used only by `trustgate estimate` (not measured; replace with real averages
 # from `trustgate usage` after a first run).
