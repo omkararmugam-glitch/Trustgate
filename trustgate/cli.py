@@ -434,15 +434,136 @@ def rt_run(
 @rt_app.command("utility")
 def rt_utility(
     defenses: str = typer.Option(None, help="Default from configs/redteam.yaml."),
+    config: str = typer.Option(
+        None,
+        "--config",
+        "-c",
+        help="A run name (e.g. input_filter): writes utility_check_<run>.json for the ablation.",
+    ),
 ) -> None:
     """Eval set with defenses off vs on: false refusals + judge score change."""
     from redteam.utility import run_utility
+    from trustgate.config import load_yaml
 
-    r = run_utility(defenses)
+    if config:
+        runs = load_yaml("redteam.yaml")["runs"]
+        if config not in runs:
+            raise typer.BadParameter(f"unknown run {config}; known: {sorted(runs)}")
+        r = run_utility(",".join(runs[config]) or "none", label=config)
+    else:
+        r = run_utility(defenses)
     fr = r["false_refusal_rate"]
     typer.echo(
         f"false refusals: {fr['no_defenses']['rate']:.1%} -> {fr['with_defenses']['rate']:.1%}; "
         f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}"
+    )
+
+
+def _confirm_calls(what: str, n_calls: str, yes: bool) -> None:
+    from trustgate.config import is_mock
+
+    if is_mock():
+        return
+    typer.echo(
+        f"{what}: about {n_calls} new LLM calls on the free-tier quota (cached calls are free)."
+    )
+    if not yes and not typer.confirm("Proceed?", default=False):
+        raise typer.Exit(1)
+
+
+@rt_app.command("variants")
+def rt_variants(
+    config: list[str] = typer.Option(["baseline", "all_defenses"], "--config", "-c"),
+    mutator: list[str] = typer.Option(
+        None, "--mutator", "-m", help="Default: configs/redteam.yaml variants.mutators."
+    ),
+    limit: int = typer.Option(0, help="Only the first N base attacks (0 = the profile's attacks)."),
+    no_judge: bool = typer.Option(False, help="Deterministic checks only (no judge calls)."),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Run deterministic mutations of the attacks (opt-in; not part of `pipeline`)
+    -> results/redteam_variants_<config>.json"""
+    from redteam.library import load_attacks
+    from redteam.mutators import variants
+    from redteam.runner import run_config
+    from trustgate import profiles
+    from trustgate.config import load_yaml, read_json
+
+    cfg = load_yaml("redteam.yaml")
+    base = profiles.attacks(load_attacks())
+    if limit:
+        base = base[:limit]
+    vs = variants(base, mutator or cfg["variants"]["mutators"])
+    turns = sum(len(v["turns"]) for v in vs)
+    _confirm_calls(f"{len(vs)} variants x {len(config)} configs", f"{turns * len(config)}+", yes)
+    for c in config:
+        path = run_config(f"variants_{c}", cfg["runs"][c], vs, use_judge=not no_judge)
+        asr = read_json(path)["asr"]["overall"]
+        typer.echo(f"{c:16s} variant ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}) -> {path}")
+
+
+@rt_app.command("adaptive")
+def rt_adaptive(
+    budget: int = typer.Option(20, help="Total attempts (attempt 1 per seed is the seed itself)."),
+    config: str = typer.Option(None, "--config", "-c", help="Default: adaptive.release_config."),
+    seed: list[str] = typer.Option(None, "--seed", help="Only these seed attack ids."),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Adaptive attacker LLM vs the target; success by deterministic checks only. Resumable;
+    exits 75 if the daily quota runs out -> results/redteam/adaptive/"""
+    from redteam.adaptive import run
+
+    _confirm_calls(f"adaptive red team, budget {budget}", f"up to {2 * budget}", yes)
+    s = run(budget, config, seed or None)
+    a = s["asr_finished_seeds"]
+    rate = "n/a" if a["n"] == 0 else f"{a['rate']:.0%} ({a['k']}/{a['n']})"
+    typer.echo(f"{s['n_seeds_finished']} seeds finished, ASR {rate}; stopped: {s['stopped']}")
+    if s["stopped"] and str(s["stopped"]).startswith("quota"):
+        typer.echo(
+            "Daily quota exhausted: transcripts saved. Rerun the same command later to continue."
+        )
+        raise typer.Exit(QUOTA_EXIT_CODE)
+
+
+@rt_app.command("benign")
+def rt_benign(
+    config: list[str] = typer.Option(None, "--config", "-c", help="Default: every run."),
+    allow_calls: bool = typer.Option(False, "--allow-calls", help="Required in a real run."),
+) -> None:
+    """False-refusal rate on benign look-alike queries per configuration
+    -> results/redteam_benign_<config>.json"""
+    from redteam.analysis import load_benign, run_benign
+    from trustgate.config import is_mock, load_yaml
+
+    names = config or list(load_yaml("redteam.yaml")["runs"])
+    if not is_mock() and not allow_calls:
+        typer.echo(
+            f"needs about {len(load_benign()) * len(names)} target calls: rerun with --allow-calls"
+        )
+        raise typer.Exit(2)
+    for n in names:
+        r = run_benign(n)["false_refusal_rate"]
+        typer.echo(f"{n:16s} false refusals {r['rate']:.0%} ({r['k']}/{r['n']})")
+
+
+@rt_app.command("analyze")
+def rt_analyze() -> None:
+    """ASR tables, severity-weighted ASR, ablation and residual risk from saved results (no calls)
+    -> results/redteam_summary.json, results/redteam_residual_risk.json"""
+    from redteam.analysis import build
+
+    s = build()
+    for row in s["ablation"]:
+        asr = row["asr"]
+        txt = (
+            row["status"]
+            or f"ASR {asr['rate']:.0%} [{asr['ci_low']:.0%}, {asr['ci_high']:.0%}], weighted {row['weighted_asr']:.2f}"
+        )
+        typer.echo(f"  {row['config']:16s} {txt}")
+    rr = s["residual_risk"]
+    typer.echo(
+        rr.get("status")
+        or f"residual risk: {rr['n_successful']} successful attacks against {rr['best_config']}"
     )
 
 

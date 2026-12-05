@@ -82,8 +82,46 @@ def _profile_name() -> str:
     return active_name()
 
 
+def config_hashes() -> dict[str, str]:
+    """Short sha256 of every file that shapes a run: configs, rubric, prompts, eval set, attacks."""
+    import hashlib
+
+    files = sorted(CONFIG_DIR.glob("*.yaml"))
+    for sub in ("judge/prompts", "target_app/prompts"):
+        files += sorted((REPO_ROOT / sub).glob("*.txt"))
+    files += sorted((DATA_DIR / "eval").glob("*.jsonl")) + sorted(
+        (DATA_DIR / "attacks").glob("*.yaml")
+    )
+    out = {}
+    for f in files:
+        try:
+            out[f.relative_to(REPO_ROOT).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()[
+                :12
+            ]
+        except OSError:
+            continue
+    return out
+
+
+def role_models() -> dict[str, str]:
+    """role -> provider/model for the active provider (env overrides included)."""
+    try:
+        cfg = load_yaml("models.yaml")
+        provider = os.environ.get("TRUSTGATE_PROVIDER") or cfg.get("provider")
+        roles = (cfg.get("providers", {}).get(provider) or {}).get("roles", {})
+        out = {}
+        for role, s in roles.items():
+            model = os.environ.get(f"TRUSTGATE_MODEL_{role.upper()}") or s.get("model")
+            out[role] = f"{s.get('provider', provider)}/{model}"
+        return out
+    except Exception:  # noqa: BLE001 - provenance must never stop a run
+        return {}
+
+
 def run_metadata(**extra: Any) -> dict[str, Any]:
-    """Stamp every saved result with provenance so numbers can be traced to a run."""
+    """Stamp every saved result with provenance so numbers can be traced to a run: mode, time,
+    git commit, provider, profile, role -> model, and hashes of every config/prompt/data file.
+    Seeds are passed in ``extra`` by the code that uses them."""
     return {
         "mode": mode(),
         "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
@@ -91,6 +129,8 @@ def run_metadata(**extra: Any) -> dict[str, Any]:
         "provider": os.environ.get("TRUSTGATE_PROVIDER")
         or load_yaml("models.yaml").get("provider"),
         "profile": _profile_name(),
+        "models": role_models(),
+        "config_hashes": config_hashes(),
         **extra,
     }
 

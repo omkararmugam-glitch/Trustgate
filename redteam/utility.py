@@ -36,7 +36,11 @@ def _correct_refusals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return wilson(sum(is_refusal(r["answer"]) for r in neg), len(neg))
 
 
-def run_utility(defenses: str | None = None) -> dict[str, Any]:
+def run_utility(defenses: str | None = None, label: str | None = None) -> dict[str, Any]:
+    """``label`` (a run name such as ``input_filter``) keeps per-configuration files apart for
+    the ablation: target_outputs_defended_<label>.jsonl, judge_scores_defended_<label>.jsonl,
+    utility_check_<label>.json. Without it the release files are written as before."""
+    sfx = f"_{label}" if label else ""
     defenses = defenses or load_yaml("redteam.yaml")["utility_defenses"]
     rdir = results_dir()
     items = profiles.eval_items(evalset.load())
@@ -47,9 +51,9 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
     evalset.run_target(
         [i for i in items if i["id"] in util_ids],
         defenses=defenses,
-        out_name="target_outputs_defended.jsonl",
+        out_name=f"target_outputs_defended{sfx}.jsonl",
     )
-    def_out = read_jsonl(rdir / "target_outputs_defended.jsonl")
+    def_out = read_jsonl(rdir / f"target_outputs_defended{sfx}.jsonl")
     def_ids = {r["id"] for r in def_out}
     base_out = [r for r in read_jsonl(rdir / "target_outputs.jsonl") if r["id"] in def_ids]
 
@@ -61,12 +65,12 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
     subset_scope = not cfg["use_secondary"] or second_judge_scope(cfg) == "labeled_subset"
     run_judges(
         def_out,
-        out_name="judge_scores_defended.jsonl",
+        out_name=f"judge_scores_defended{sfx}.jsonl",
         secondary_ids=set() if subset_scope else None,
     )
     key = release_key(cfg)
     base_s = {r["id"]: r for r in load_judge_scores()}
-    def_s = {r["id"]: r for r in load_judge_scores("judge_scores_defended.jsonl")}
+    def_s = {r["id"]: r for r in load_judge_scores(f"judge_scores_defended{sfx}.jsonl")}
     ids = [i for i in base_s if i in def_s]
 
     def vec(scores, dim):
@@ -84,7 +88,7 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
         1 for d in def_out if d["id"] in base_by_id and base_by_id[d["id"]]["answer"] != d["answer"]
     )
     report = {
-        "meta": run_metadata(defenses=defenses, judge=key, n_items=len(ids)),
+        "meta": run_metadata(defenses=defenses, label=label, judge=key, n_items=len(ids)),
         "false_refusal_rate": {
             "no_defenses": _false_refusals(base_out),
             "with_defenses": _false_refusals(def_out),
@@ -103,5 +107,5 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
             d: paired_effect(vec(base_s, d), vec(def_s, d)) for d in [*dimensions(), "overall"]
         },
     }
-    write_json(rdir / "utility_check.json", report)
+    write_json(rdir / f"utility_check{sfx}.json", report)
     return report

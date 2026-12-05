@@ -32,6 +32,14 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   a stated rule (`escalation.target_accuracy`, policy) chosen on dev, reported on test;
   templated bias interpretations; sanity view with CIs, "insufficient n" and false alarms on clean answers.
 - `judge robustness --allow-calls`: whitespace/format, padding and context-order stability.
+- Red team (all opt-in, none in `pipeline`): 11 deterministic mutators (`redteam variants`), an
+  adaptive attacker LLM with deterministic-only success (`redteam adaptive --budget N`,
+  resumable, exit 75 on quota), benign look-alike false-refusal set (`redteam benign`),
+  `redteam analyze` (ASR per category/OWASP/mutator/config with Wilson CIs, severity-weighted
+  ASR, ablation table, residual risk with transcripts), `utility --config <run>` per-config
+  utility files, `docs/THREAT_MODEL.md` (renamed) with a generated residual-risk block,
+  `attacker` role on Groq's qwen bucket. Every results file now records role -> model and
+  hashes of configs, prompts, eval set and attacks.
 - `judge errors` -> `docs/JUDGE_ERROR_ANALYSIS.md` (refuses before labeling is complete, keeps
   the author's notes).
 
