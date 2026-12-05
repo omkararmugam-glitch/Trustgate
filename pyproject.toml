@@ -55,7 +55,7 @@ addopts = "-q"
 [tool.ruff.lint.per-file-ignores]
 # Streamlit apps fix sys.path before importing project packages.
 "judge/label_app.py" = ["E402"]
-"scorecard/dashboard.py" = ["E402"]
+"dashboard/app.py" = ["E402"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -73,4 +73,4 @@ disallow_untyped_defs = false
 warn_unused_ignores = false
 no_implicit_optional = false
 allow_redefinition = true
-exclude = ['judge/label_app.py$', 'scorecard/dashboard.py$']
+exclude = ['judge/label_app.py$', 'dashboard/app.py$']

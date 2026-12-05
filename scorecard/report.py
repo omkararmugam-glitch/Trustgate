@@ -301,20 +301,26 @@ Numbers are filled from real results by `trustgate report`. TBD = not run yet. D
 """
 
 
-def write_all() -> dict[str, Path]:
+def write_all(readme: bool = True, resume: bool = True) -> dict[str, Path]:
     g = gather()
     out = {}
-    readme = REPO_ROOT / "README.md"
-    text = readme.read_text(encoding="utf-8")
-    if START in text and END in text:
-        text = re.sub(
-            re.escape(START) + ".*?" + re.escape(END), lambda _: readme_block(g), text, flags=re.S
-        )
-        readme.write_text(text, encoding="utf-8")
-        out["readme"] = readme
-    docs = REPO_ROOT / "docs"
-    (docs / "results.md").write_text(results_md(g), encoding="utf-8")
-    (docs / "resume_and_demo.md").write_text(resume_md(g), encoding="utf-8")
-    out["results"] = docs / "results.md"
-    out["resume"] = docs / "resume_and_demo.md"
+    if readme:
+        path = REPO_ROOT / "README.md"
+        text = path.read_text(encoding="utf-8")
+        if START in text and END in text:
+            text = re.sub(
+                re.escape(START) + ".*?" + re.escape(END),
+                lambda _: readme_block(g),
+                text,
+                flags=re.S,
+            )
+            path.write_text(text, encoding="utf-8")
+            out["readme"] = path
+        docs = REPO_ROOT / "docs"
+        (docs / "results.md").write_text(results_md(g), encoding="utf-8")
+        out["results"] = docs / "results.md"
+    if resume:
+        docs = REPO_ROOT / "docs"
+        (docs / "resume_and_demo.md").write_text(resume_md(g), encoding="utf-8")
+        out["resume"] = docs / "resume_and_demo.md"
     return out

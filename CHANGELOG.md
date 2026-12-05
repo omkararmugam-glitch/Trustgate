@@ -48,6 +48,19 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   fixture (`tests/fixtures/gate_fixture`); manual `gate-on-snapshot` workflow.
 - `judge errors` -> `docs/JUDGE_ERROR_ANALYSIS.md` (refuses before labeling is complete, keeps
   the author's notes).
+- Dashboard `dashboard/app.py` (`python -m streamlit run dashboard/app.py`, or
+  `python -m trustgate dashboard`): Overview, Judge quality, Red team, Security vs utility,
+  Error analysis, Run info. Read-only views in `scorecard/views.py`; "not yet measured" with the
+  command to run when an input is missing; every dynamic string escaped; charts follow the
+  Streamlit light/dark theme. Replaces `scorecard/dashboard.py`.
+- `python -m trustgate report [--readme] [--figures] [--resume]`: `--figures` writes
+  `docs/img/<name>.png` and `<name>.dark.png` (real mode) from `scorecard/figures.py`, using a
+  validated blue/orange pair stepped per theme; mock figures go to `results/mock/img/` with a
+  MOCK stamp.
+
+### Fixed
+- `test_progress_counts_rates_and_writes_file` failed when `TRUSTGATE_PROGRESS=0` was set (as
+  in CI).
 
 ## 2026-12-04
 - Retrieval falls back to exact numpy search when FAISS cannot load (`6863c14`).

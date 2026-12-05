@@ -17,7 +17,8 @@ class Clock:
         return self.t
 
 
-def test_progress_counts_rates_and_writes_file(tmp_path):
+def test_progress_counts_rates_and_writes_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("TRUSTGATE_PROGRESS", raising=False)  # CI silences progress globally
     usage = tmp_path / "usage.jsonl"
     usage.write_text(
         json.dumps({"ts": 1.0, "model": "old", "cached": False}) + "\n", encoding="utf-8"

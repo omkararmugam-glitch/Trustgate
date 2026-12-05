@@ -712,13 +712,13 @@ def gate_demo(
 
 @app.command()
 def dashboard() -> None:
-    """Launch the Streamlit scorecard dashboard."""
+    """Launch the Streamlit dashboard (dashboard/app.py)."""
     import subprocess
     import sys
 
     from trustgate.config import REPO_ROOT, is_mock
 
-    args = [sys.executable, "-m", "streamlit", "run", str(REPO_ROOT / "scorecard" / "dashboard.py")]
+    args = [sys.executable, "-m", "streamlit", "run", str(REPO_ROOT / "dashboard" / "app.py")]
     if is_mock():
         args += ["--", "--mock"]
     raise typer.Exit(subprocess.call(args))
@@ -762,12 +762,34 @@ def pipeline(
 
 
 @app.command()
-def report() -> None:
-    """Regenerate README results table, docs/results.md and resume/demo drafts from REAL results."""
-    from scorecard.report import write_all
+def report(
+    readme: bool = typer.Option(False, "--readme", help="Rewrite the README results block."),
+    figures: bool = typer.Option(False, "--figures", help="Write PNG figures (docs/img/)."),
+    resume: bool = typer.Option(False, "--resume", help="Fill docs/RESUME_AND_INTERVIEW.md."),
+) -> None:
+    """Regenerate generated doc blocks and figures from result files. No flag = all of them.
 
-    for k, v in write_all().items():
-        typer.echo(f"{k}: {v}")
+    Real mode writes into README.md / docs/; mock mode writes only under results/mock/ (mock
+    numbers are never published)."""
+    from scorecard.figures import write_figures
+    from scorecard.report import write_all
+    from trustgate.config import REPO_ROOT, is_mock, results_dir
+
+    everything = not (readme or figures or resume)
+    if figures or everything:
+        out = results_dir() / "img" if is_mock() else REPO_ROOT / "docs" / "img"
+        res = write_figures(results_dir(), out)
+        typer.echo(f"figures: {len(res['made'])} PNGs -> {res['out']}")
+        for name, why in res["skipped"].items():
+            typer.echo(f"  skipped {name}: {why}")
+    if readme or resume or everything:
+        if is_mock():
+            typer.echo(
+                "mock mode: README/docs blocks are generated from real results only; skipped."
+            )
+            return
+        for k, v in write_all(readme=readme or everything, resume=resume or everything).items():
+            typer.echo(f"{k}: {v}")
 
 
 @app.command()
