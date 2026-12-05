@@ -2,35 +2,34 @@ from __future__ import annotations
 
 import pytest
 
+from scorecard import claims as CL
 from scorecard import report as R
 from trustgate.config import write_json
 
 
-def test_report_uses_tbd_when_no_real_results(monkeypatch, tmp_path):
-    monkeypatch.setattr(R, "RESULTS_DIR", tmp_path)
-    g = R.gather()
-    h = R.headline(g)
-    assert set(h.values()) == {"TBD"}
-    assert "TBD" in R.readme_block(g) and "TBD" in R.results_md(g)
-    assert "{" not in R.resume_md(g)  # every placeholder was filled (with TBD)
-
-
-def test_report_refuses_mock_results(monkeypatch, tmp_path):
-    monkeypatch.setattr(R, "RESULTS_DIR", tmp_path)
-    write_json(tmp_path / "utility_check.json", {"meta": {"mode": "mock"}})
-    with pytest.raises(RuntimeError, match="mock"):
-        R.gather()
-
-
-def test_report_fills_real_values(monkeypatch, tmp_path):
-    monkeypatch.setattr(R, "RESULTS_DIR", tmp_path)
+def _summary(mode: str) -> dict:
     rate = {"rate": 0.4, "ci_low": 0.3, "ci_high": 0.5, "k": 4, "n": 10}
-    write_json(
-        tmp_path / "redteam_baseline.json",
-        {
-            "meta": {"mode": "real", "n_attacks": 54, "timestamp": "t"},
-            "asr": {"overall": rate, "by_category": {"x": rate}, "by_severity": {}},
-        },
-    )
-    h = R.headline(R.gather())
-    assert h["asr_baseline"] == "40.0%" and h["n_attacks"] == "54"
+    cfg = {"n_attacks": 10, "asr": rate, "weighted_asr": {"value": 0.25}, "by_category": {}}
+    return {"meta": {"mode": mode}, "configs": {"baseline": cfg}, "ablation": []}
+
+
+def test_report_writes_not_yet_measured_when_no_results(tmp_path):
+    c = CL.Claims(tmp_path)
+    body = R.readme_block(c)
+    assert "not yet measured" in body and not c.items
+
+
+def test_report_refuses_mock_results(tmp_path):
+    write_json(tmp_path / "redteam_summary.json", _summary("mock"))
+    with pytest.raises(RuntimeError, match="mock"):
+        R.readme_block(CL.Claims(tmp_path))
+
+
+def test_report_fills_real_values_and_records_their_source(tmp_path):
+    write_json(tmp_path / "redteam_summary.json", _summary("real"))
+    c = CL.Claims(tmp_path)
+    body = R.readme_block(c)
+    assert "40.0% [30.0%, 50.0%]" in body and "25.0%" in body
+    rec = next(i for i in c.items if i["display"] == "40.0%")
+    assert rec["file"] == "redteam_summary.json"
+    assert rec["path"] == ["configs", "baseline", "asr", "rate"]

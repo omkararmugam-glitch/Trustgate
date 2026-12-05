@@ -792,6 +792,20 @@ def report(
             typer.echo(f"{k}: {v}")
 
 
+@app.command("verify-claims")
+def verify_claims(
+    as_json: bool = typer.Option(False, "--json", help="Print JSON instead of text."),
+) -> None:
+    """Check that every number in the generated doc blocks traces to a file in results/ (via
+    docs/claims.json), and that no generated block was edited by hand. Exit 1 on a problem."""
+    from scorecard.claims import render, verify
+    from trustgate.config import RESULTS_DIR
+
+    r = verify(RESULTS_DIR)
+    typer.echo(json.dumps(r, indent=2) if as_json else render(r))
+    raise typer.Exit(0 if r["ok"] else 1)
+
+
 @app.command()
 def status(
     as_json: bool = typer.Option(False, "--json", help="Print JSON instead of text."),

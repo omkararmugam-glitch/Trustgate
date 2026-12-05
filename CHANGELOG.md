@@ -57,6 +57,16 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   `docs/img/<name>.png` and `<name>.dark.png` (real mode) from `scorecard/figures.py`, using a
   validated blue/orange pair stepped per theme; mock figures go to `results/mock/img/` with a
   MOCK stamp.
+- Documentation: README restructured (generated results block, Mermaid diagram, quickstart,
+  reproduce steps, repo map, limitations, ethics, how to extend; states that thresholds were set
+  post hoc on dev and evaluated on test). New `docs/FINDINGS.md` (generated measured block +
+  "Author's interpretation" left to the author), `docs/JUDGE_MODEL_CARD.md`,
+  `docs/LIMITATIONS.md`, `docs/DESIGN_DECISIONS.md` (10 ADRs), `docs/ARCHITECTURE.md`,
+  `docs/RESUME_AND_INTERVIEW.md` (generated bullets, walkthrough, 15 Q&As), `docs/DEMO.md`.
+- Traceable generated numbers: `scorecard/claims.py` records the source file and JSON path of
+  every number written by `report` in `docs/claims.json`; `python -m trustgate verify-claims`
+  checks untraced numbers, hand-edited blocks and (when `results/` is present) the values.
+- `docs/results.md` and `docs/resume_and_demo.md` replaced by FINDINGS and RESUME_AND_INTERVIEW.
 
 ### Fixed
 - `test_progress_counts_rates_and_writes_file` failed when `TRUSTGATE_PROGRESS=0` was set (as
