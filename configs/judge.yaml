@@ -15,8 +15,13 @@ disagreement_threshold: 2        # any dimension differing by >= this flags disa
 labeling:
   sample_size: 100               # items for the primary human rater (stratified by category, seed 7);
                                  # also the item set of the mvp profile (configs/profiles.yaml)
-  second_rater_n: 40             # first N of the sample, for human-human agreement
-  primary_rater: null            # null = first rater alphabetically
+  second_rater_n: 40             # overlap: N items of the sample (stratified, seeded) that the second
+                                 # rater also labels -> data/labels/overlap_ids.json (fixed once)
+  overlap_seed: 41
+  primary_rater: me              # data/labels/me.jsonl  (python -m trustgate label --rater me)
+  second_rater: second           # data/labels/second.jsonl  (--rater second --overlap-only)
+  legacy_rater_map: { omkar: me }  # earlier data/human_labels/<name>.csv files are merged into these raters
+  min_labels_for_split: 80       # below this, judge-quality numbers use cross-validation (see Part C)
 
 calibration:
   method: isotonic

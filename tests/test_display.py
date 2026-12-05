@@ -41,15 +41,15 @@ def test_md_escape_is_idempotent_and_keeps_text():
     assert once.replace(BS + "$", "$") == text  # only the escapes were added
 
 
-def test_saved_labels_are_not_escaped(tmp_path, monkeypatch):
+def test_saved_labels_are_not_escaped(_isolated_labels):
     from judge import labeling
+    from judge.judge import dimensions
 
-    monkeypatch.setattr(labeling, "labels_dir", lambda: tmp_path)
-    dims = labeling.dimensions()
     note = "says fee is $30 but cap is $90"
-    labeling.write_label("r", "FAC-007", {d: 3 for d in dims}, note)
+    labeling.write_label("r", "FAC-007", {d: 3 for d in dimensions()}, note)
     saved = labeling.read_labels("r")["FAC-007"]
-    assert saved["notes"] == note and BS not in (tmp_path / "r.csv").read_text(encoding="utf-8")
+    assert saved["notes"] == note
+    assert BS not in (_isolated_labels / "r.jsonl").read_text(encoding="utf-8")
 
 
 def _markdown_calls(path: Path) -> list[ast.Call]:

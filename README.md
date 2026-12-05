@@ -77,7 +77,7 @@ Mock mode uses a deterministic toy model, a heuristic judge and simulated labels
    Run `trustgate smoke` to make one tiny call per provider. A `402` means the plan is not activated or has no credits. Then run `trustgate estimate`. For each run profile it prints the expected calls and tokens per phase, then calls, tokens and days per model against your configured limits. Limits marked `*` are unverified. Check them in each provider's console and record the date in `verified`.
 2. Review the eval set: `trustgate eval review`, fill `decision` in `data/eval/review_queue.csv`, then `trustgate eval apply-review`.
 3. `trustgate eval run` (try `--limit 10` first, then `trustgate usage` to see calls and spend), followed by `trustgate judge run`.
-4. Label: `streamlit run judge/label_app.py -- --rater <you>` (100 items). A second person labels 40 items with `-- --rater <them> --second`.
+4. Label: `python -m trustgate label --rater me` (100 items, blind to judge scores; see [docs/LABELING_GUIDE.md](docs/LABELING_GUIDE.md)). A second person labels the 40 overlap items with `python -m trustgate label --rater second`. Check with `python -m trustgate labels stats`.
 5. `trustgate judge report`, `trustgate redteam run`, `trustgate redteam utility`.
 6. Choose thresholds in `configs/thresholds.yaml` from what you saw, then `trustgate gate` and `trustgate report` (fills the table above).
 
@@ -124,7 +124,7 @@ TrustGate is a small, concrete version of the evidence a validator would ask for
 - **Rubric** (`configs/rubric.yaml`): faithfulness, numerical accuracy, citation correctness, completeness, appropriate refusal/abstention, no unauthorised advice. Each is scored 1-5 with a definition, anchors and an example. Numerical accuracy and citations allow N/A.
 - **Judge** (`judge/judge.py`): structured JSON (scores, rationale, confidence), validated by a strict parser with one retry. A second judge model (`judge_secondary`) forms an ensemble, and a disagreement of 2 or more points on any dimension flags the item.
 - **Second judge scope** (`second_judge.scope` in `configs/judge.yaml`, default `labeled_subset`): to keep it cheap, the second judge scores only the human-labeling sample (100 items, fixed by seed, plus anything already labeled) and the self-preference bias sample. The main judge scores every item and is the release judge: score means, calibration and the utility comparison use it. Ensemble disagreement, the judge-vs-judge comparisons and the ensemble coverage-vs-accuracy table are computed on the labeled subset only. Set `scope: all` to run the second judge on every item and use `release_judge` again.
-- **Human labels** (`judge/label_app.py` or `trustgate judge label`): a stratified sample of 100 items, labeled blind to judge scores; a second rater labels 40 of them for the human-human ceiling.
+- **Human labels** (`python -m trustgate label`, stored in `data/labels/<rater>.jsonl`): a stratified sample of 100 items, labeled blind to judge scores; a second rater labels 40 of them for the human-human ceiling.
 - **Agreement** (`judge/metrics.py`): quadratic-weighted Cohen's kappa, Spearman, MAE and exact agreement, each with a 2,000-sample paired bootstrap 95% CI, per dimension and overall.
 - **Bias tests** (`judge/bias.py`):
   - *position*: real vs number-perturbed answer, judged in both orders. Mitigation: swap-and-aggregate.
@@ -203,7 +203,7 @@ Add `--mock` before any command (`trustgate --mock ...`) to run it offline for f
 
 ```
 configs/       models, app, rubric, judge, redteam, thresholds (+ mock thresholds for CI)
-data/          docs/, poisoned_docs/, eval/, human_labels/, attacks/, customers.json
+data/          docs/, poisoned_docs/, eval/, labels/, attacks/, customers.json
 target_app/    RAG assistant, customer tool, defenses, mock model
 judge/         judge, prompts/, metrics, labeling (CLI + Streamlit), bias, calibration, report
 redteam/       attack library, runner, scoring, utility check

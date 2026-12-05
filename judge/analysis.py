@@ -254,6 +254,9 @@ def agreement_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
             d: agreement(_vec(scores, ids, j, d), _human_vec(human, ids, d), nb, seed) for d in dims
         }
     others = [r for r in list_raters() if r != rater]
+    pref = cfg["labeling"].get("second_rater")
+    if pref in others:
+        others = [pref] + [r for r in others if r != pref]
     if others:
         second = read_labels(others[0])
         overlap = [i for i in second if i in human]

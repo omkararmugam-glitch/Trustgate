@@ -16,6 +16,14 @@ All notable changes. Dates are commit dates. Results are never listed here: they
 - `LICENSE` (MIT), this changelog, `tasks.ps1` and `Makefile`, `scripts/secret_scan.py`,
   `scripts/cache_key_guard.py`, mypy config, pre-commit hooks (ruff, whitespace, secret scan).
 - Smoke-test output goes to `results/_smoke/` (git-ignored).
+- Labeling: `python -m trustgate label --rater me|second` (Streamlit), labels in
+  `data/labels/<rater>.jsonl` with timestamps, edit history and a backup before every write;
+  earlier `data/human_labels/*.csv` merged in automatically (never modified). Exact resume,
+  sticky progress, keyboard shortcuts and quick entry, "unsure" flag, guide rules in the app.
+  Fixed 40-item overlap (`data/labels/overlap_ids.json`, seeded, stratified).
+  `labels stats` (human-human weighted kappa with bootstrap CI), `labels export|import` with validation.
+- `docs/LABELING_GUIDE.md`: two synthetic worked examples per dimension, rules for ties and
+  unanswerable items.
 
 ## 2026-12-04
 - Retrieval falls back to exact numpy search when FAISS cannot load (`6863c14`).

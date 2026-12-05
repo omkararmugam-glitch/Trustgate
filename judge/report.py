@@ -95,11 +95,11 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
 
     if is_mock() and not list_raters():  # MOCK ONLY: simulated raters to exercise the pipeline
         sample = sample_items(outputs, cfg["labeling"]["sample_size"])
-        simulate_labels(outputs, sample, "sim_rater1")
+        simulate_labels(outputs, sample, cfg["labeling"].get("primary_rater") or "me")
         simulate_labels(
             outputs,
             second_rater_subset(sample, cfg["labeling"]["second_rater_n"]),
-            "sim_rater2",
+            cfg["labeling"].get("second_rater") or "second",
             seed=1,
         )
 

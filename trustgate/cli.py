@@ -169,20 +169,18 @@ def judge_run(
 
 @judge_app.command("label")
 def judge_label(
-    rater: str = typer.Option(..., help="Your rater name, e.g. omkar."),
-    second: bool = typer.Option(False, help="Label only the second-rater subset."),
+    rater: str = typer.Option("me", help="Rater: me | second (or another name)."),
+    overlap_only: bool = typer.Option(
+        False, "--overlap-only", "--second", help="Only the overlap items (second rater)."
+    ),
     n: int = typer.Option(0, help="Sample size (default from configs/judge.yaml)."),
 ) -> None:
-    """Terminal labeling tool (blind to judge scores). GUI: streamlit run judge/label_app.py -- --rater X"""
-    from judge.analysis import judge_cfg
-    from judge.labeling import cli_label, sample_items, second_rater_subset
+    """Terminal labeling tool (blind to judge scores). GUI: python -m trustgate label"""
+    from judge.labeling import cli_label, label_items
     from trustgate.config import read_jsonl, results_dir
 
-    cfg = judge_cfg()["labeling"]
     outputs = read_jsonl(results_dir() / "target_outputs.jsonl")
-    items = sample_items(outputs, n or cfg["sample_size"])
-    if second:
-        items = second_rater_subset(items, cfg["second_rater_n"])
+    items = label_items(outputs, overlap_only=overlap_only, n=n)
     typer.echo(f"saved {cli_label(outputs, rater, items)} labels")
 
 
@@ -240,6 +238,84 @@ def judge_report(
 
     build(skip_bias=profiles.skip_bias() if skip_bias is None else skip_bias)
     typer.echo(f"-> {results_dir() / 'judge_report.json'}\n-> {results_dir() / 'judge_summary.md'}")
+
+
+# ---------------------------------------------------------------------------- human labels
+@app.command()
+def label(
+    rater: str = typer.Option("me", help="me (primary rater) | second (overlap only)."),
+    overlap_only: bool = typer.Option(
+        None, "--overlap-only/--full-sample", help="Default: overlap only for --rater second."
+    ),
+    port: int = typer.Option(0, help="Streamlit port (0 = Streamlit's default)."),
+) -> None:
+    """Open the blind labeling app (Streamlit) for a rater. Labels -> data/labels/<rater>.jsonl."""
+    import subprocess
+    import sys
+
+    from judge.labels_store import check_rater, labeling_cfg
+    from trustgate.config import REPO_ROOT
+
+    check_rater(rater)
+    if overlap_only is None:
+        overlap_only = rater == (labeling_cfg().get("second_rater") or "second")
+    args = [sys.executable, "-m", "streamlit", "run", str(REPO_ROOT / "judge" / "label_app.py")]
+    if port:
+        args += ["--server.port", str(port)]
+    args += ["--", "--rater", rater] + (["--overlap-only"] if overlap_only else [])
+    typer.echo(" ".join(args[1:]))  # --mock is inherited via TRUSTGATE_MOCK
+    raise typer.Exit(subprocess.call(args))
+
+
+labels_app = typer.Typer(no_args_is_help=True, help="Human labels: stats, export, import.")
+app.add_typer(labels_app, name="labels")
+
+
+@labels_app.command("stats")
+def labels_stats(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Counts, completion and human-human agreement (weighted kappa + bootstrap CI) on the overlap."""
+    from judge.labels_stats import render, stats
+
+    s = stats()
+    typer.echo(json.dumps(s, indent=2, default=str) if as_json else render(s))
+
+
+@labels_app.command("export")
+def labels_export(rater: str = typer.Option("me"), out: str = typer.Argument(...)) -> None:
+    """Export a rater's labels to .jsonl or .csv."""
+    from pathlib import Path
+
+    from judge.labels_store import export
+
+    typer.echo(f"{export(rater, Path(out))} labels -> {out}")
+
+
+@labels_app.command("import")
+def labels_import(
+    path: str = typer.Argument(
+        ..., help=".jsonl (store format) or .csv (one column per dimension)."
+    ),
+    rater: str = typer.Option(..., help="Rater to import into."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Validate only."),
+) -> None:
+    """Validate (schema, duplicates, missing dimensions) then merge; nothing is written on error.
+    The rater's file is backed up first."""
+    from pathlib import Path
+
+    from judge.labels_store import import_file
+    from trustgate import evalset
+
+    rep = import_file(Path(path), rater, {i["id"] for i in evalset.load()}, dry_run=dry_run)
+    for w in rep["warnings"]:
+        typer.echo(f"warning: {w}")
+    for e in rep["errors"]:
+        typer.echo(f"error: {e}", err=True)
+    if rep["errors"]:
+        typer.echo(f"nothing imported: {len(rep['errors'])} error(s) in {rep['rows']} rows")
+        raise typer.Exit(1)
+    typer.echo(
+        f"{'validated' if dry_run else 'imported'} {rep['rows'] if dry_run else rep['imported']} labels"
+    )
 
 
 # ---------------------------------------------------------------------------- redteam (Phase 4)
