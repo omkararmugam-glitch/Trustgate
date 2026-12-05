@@ -141,6 +141,9 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
         report["robustness"] = B.robustness(outputs, b["n_robustness"], nb)
 
     write_json(rdir / "judge_report.json", report)
+    from judge import quality as Q
+
+    _, report["quality"] = Q.write(report)
     plots = make_plots(report, rdir / "plots")
     atomic_write_text(rdir / "judge_summary.md", summary_md(report, plots))
     return report
@@ -416,6 +419,10 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
                 L.append(
                     f"| {ver} | {name} | {_fmt(s['numerical_accuracy'])} | {_fmt(s['faithfulness'])} | {fooled_s} |"
                 )
+    if r.get("quality"):
+        from judge.quality import quality_md
+
+        L += quality_md(r["quality"])
     sm = r["score_means"]
     L += [
         "",

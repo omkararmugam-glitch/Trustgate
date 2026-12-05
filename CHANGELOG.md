@@ -24,6 +24,16 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   `labels stats` (human-human weighted kappa with bootstrap CI), `labels export|import` with validation.
 - `docs/LABELING_GUIDE.md`: two synthetic worked examples per dimension, rules for ties and
   unanswerable items.
+- Judge quality (`judge/quality.py`, `judge quality`, also run by `judge report`) ->
+  `results/judge_quality.json`: per-dimension kappa, Spearman, MAE, RMSE, within-1, mean signed
+  error with bootstrap CIs (>= 2000 resamples) and confusion matrices; 50/50 dev/test split of
+  the labeling sample (`data/labels/split.json`), cross-validation below 80 labels; confidence
+  calibration (isotonic and Platt, Brier/ECE, reliability bins); escalation operating point by
+  a stated rule (`escalation.target_accuracy`, policy) chosen on dev, reported on test;
+  templated bias interpretations; sanity view with CIs, "insufficient n" and false alarms on clean answers.
+- `judge robustness --allow-calls`: whitespace/format, padding and context-order stability.
+- `judge errors` -> `docs/JUDGE_ERROR_ANALYSIS.md` (refuses before labeling is complete, keeps
+  the author's notes).
 
 ## 2026-12-04
 - Retrieval falls back to exact numpy search when FAISS cannot load (`6863c14`).

@@ -126,6 +126,8 @@ def position_bias(outputs: list[dict[str, Any]], n: int, nb: int = 2000) -> dict
         "design": "Pairs of (real answer, number-perturbed answer); each pair judged in both orders.",
         "n_pairs": len(items),
         "p_first_position_chosen": p_first,
+        "n_first_chosen": first_chosen,
+        "n_decisive": decisive,
         "binomial_p_value_vs_0.5": p_value,
         "consistency_rate": bootstrap_ci(
             lambda x, _: float(np.mean(x)), np.array(consistent, float), ones, nb

@@ -318,6 +318,81 @@ def labels_import(
     )
 
 
+@judge_app.command("quality")
+def judge_quality() -> None:
+    """Judge vs human with CIs, calibration, escalation point, bias sentences, sanity view.
+    Recomputed from saved files; no LLM calls. -> results/judge_quality.json"""
+    from judge.quality import write
+
+    path, q = write()
+    typer.echo(q.get("status") or f"{q['evaluation']['mode']}: n = {q['metrics']['n_items']}")
+    typer.echo(f"-> {path}")
+
+
+@judge_app.command("robustness")
+def judge_robustness(
+    allow_calls: bool = typer.Option(
+        False, "--allow-calls", help="Allow the new judge calls the variants need (real mode)."
+    ),
+    n: int = typer.Option(0, help="Items (default: judge.yaml robustness_checks.n)."),
+) -> None:
+    """Score stability under whitespace/format, padding and context-order changes
+    -> results/judge_robustness_checks.json"""
+    from judge.analysis import (
+        judge_cfg,
+        labeled_subset_ids,
+        load_judge_scores,
+        require_complete_outputs,
+    )
+    from judge.robustness_checks import run
+    from trustgate.config import results_dir, run_metadata, write_json
+
+    cfg = judge_cfg()
+    outputs = require_complete_outputs()
+    n = n or int((cfg.get("robustness_checks") or {}).get("n", 30))
+    res = run(
+        outputs,
+        load_judge_scores(),
+        labeled_subset_ids(outputs),
+        n,
+        allow_calls,
+        n_boot=max(2000, cfg["bootstrap"]["n_boot"]),
+        seed=cfg["bootstrap"]["seed"],
+    )
+    res = {"meta": run_metadata(check="judge robustness", n=n), **res}
+    path = results_dir() / "judge_robustness_checks.json"
+    write_json(path, res)
+    for v, r in res["variants"].items():
+        line = r.get("status") or (
+            f"spearman {r['spearman']['estimate']:.2f}, mean |change| "
+            f"{r['mean_abs_change']['estimate']:.2f}, n = {r['n']}"
+        )
+        typer.echo(f"  {v:14s} {line}")
+    typer.echo(f"-> {path}")
+
+
+@judge_app.command("errors")
+def judge_errors(
+    force: bool = typer.Option(False, "--force", help="Write even if labeling is not finished."),
+) -> None:
+    """Largest judge-human disagreements + rate by category -> docs/JUDGE_ERROR_ANALYSIS.md
+    (keeps the author's 'Analyst notes'). Shows judge scores: run it AFTER labeling."""
+    from judge.errors import write
+    from judge.labels_stats import stats
+    from trustgate.config import is_mock
+
+    s = stats()
+    me = s["raters"].get(s["primary_rater"], {})
+    if not is_mock() and not force and (me.get("completion") or 0) < 1:
+        typer.echo(
+            f"labeling is {me.get('completion') or 0:.0%} done: this document shows judge scores, "
+            "which would unblind the rest of the labeling. Finish labeling or pass --force."
+        )
+        raise typer.Exit(2)
+    path, n = write()
+    typer.echo(f"{n} labeled items analysed -> {path}")
+
+
 # ---------------------------------------------------------------------------- redteam (Phase 4)
 rt_app = typer.Typer(no_args_is_help=True, help="Red team: attacks, defenses, utility check.")
 app.add_typer(rt_app, name="redteam")
