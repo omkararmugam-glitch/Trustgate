@@ -142,6 +142,14 @@ def test_scorecard_coverage_uses_main_judge_on_all_items(monkeypatch):
         },
     }
     monkeypatch.setattr(SB, "_read", lambda path: jr if path.name == "judge_report.json" else None)
+    # no judge_quality.json escalation (no human labels yet): the main-judge fallback applies
+    monkeypatch.setattr(
+        "scorecard.metrics.compute",
+        lambda rdir, half="all", release=None: {
+            "metrics": {},
+            "extra": {"asr_by_category": {}, "quality_measured_on": None, "half": half},
+        },
+    )
     monkeypatch.setattr("judge.analysis.load_judge_scores", lambda name="": [])
     m = SB.collect()["metrics"]
     assert m["auto_judge_coverage"] == 0.8 and m["auto_judge_accuracy"] == 0.9

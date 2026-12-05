@@ -579,20 +579,135 @@ def scorecard(
     typer.echo(f"{'PASS' if card['gate']['passed'] else 'FAIL'} -> results scorecard written")
 
 
+GATE_FAIL_EXIT, GATE_MISSING_EXIT = 1, 3
+
+
+def _gate_table(card: dict) -> list[str]:
+    def f(v):
+        return "-" if v is None else (f"{v:.3f}" if isinstance(v, float) else str(v))
+
+    rows = [f"  {'metric':26s} {'value':>8s} {'95% CI':>18s} {'n':>5s} {'threshold':>11s}  status"]
+    for c in card["gate"]["checks"]:
+        ci = "-" if c.get("ci_low") is None else f"[{f(c['ci_low'])}, {f(c['ci_high'])}]"
+        op = ">=" if c["direction"] == "min" else "<="
+        thr = "unset" if c["threshold"] is None else f"{op} {c['threshold']}"
+        rows.append(
+            f"  {c['metric']:26s} {f(c['value']):>8s} {ci:>18s} {f(c.get('n')):>5s} {thr:>11s}  {c['status']}"
+        )
+    return rows
+
+
 @app.command()
 def gate(
     thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/."),
+    half: str = typer.Option(
+        None, help="all | dev | test (default: the file's evaluate_on, else all)."
+    ),
 ) -> None:
-    """Evaluate the release gate. Exits non-zero on FAIL."""
+    """Evaluate the release gate. Exit 0 = PASS, 1 = FAIL, 3 = results missing."""
     from scorecard.build import build
 
-    card = build(thresholds)
-    for c in card["gate"]["checks"]:
-        typer.echo(f"  [{c['status']}] {c['metric']}: {c['reason']}")
-    if not card["gate"]["passed"]:
+    card = build(thresholds, half)
+    typer.echo(f"evaluated on: {card['half']}")
+    for line in _gate_table(card):
+        typer.echo(line)
+    g = card["gate"]
+    if g["missing"]:
+        typer.echo(f"GATE: MISSING RESULTS ({', '.join(g['missing'])})")
+        raise typer.Exit(GATE_MISSING_EXIT)
+    if not g["passed"]:
         typer.echo("GATE: FAIL")
-        raise typer.Exit(1)
+        raise typer.Exit(GATE_FAIL_EXIT)
     typer.echo("GATE: PASS")
+
+
+thr_app = typer.Typer(no_args_is_help=True, help="Release thresholds.")
+app.add_typer(thr_app, name="thresholds")
+
+
+@thr_app.command("propose")
+def thresholds_propose() -> None:
+    """Propose thresholds from DEV-half results with the rules in configs/threshold_rules.yaml.
+    Real mode writes configs/thresholds.yaml (previous kept as thresholds.previous.yaml)."""
+    from scorecard.thresholds import write_proposal
+    from trustgate.config import results_dir
+
+    path, p = write_proposal(results_dir())
+    for name, note in p["notes"].items():
+        typer.echo(f"  {name:26s} {p['metrics'][name]['threshold']!s:>6s}  {note}")
+    if path is None:
+        typer.echo(f"not written: missing on the dev half: {', '.join(p['missing'])}")
+        raise typer.Exit(GATE_MISSING_EXIT)
+    typer.echo(f"-> {path}  (post hoc on dev; the gate evaluates the test half)")
+
+
+@app.command()
+def snapshot(dest: str = typer.Argument("results/baseline_snapshot")) -> None:
+    """Copy the files the gate reads into a snapshot folder (for `compare`)."""
+    from pathlib import Path
+
+    from scorecard.thresholds import snapshot as snap
+    from trustgate.config import REPO_ROOT, results_dir
+
+    d = Path(dest)
+    man = snap(results_dir(), d if d.is_absolute() else REPO_ROOT / d)
+    typer.echo(f"{len(man['files'])} files -> {dest}")
+
+
+@app.command()
+def compare(
+    base: str = typer.Option("results/baseline_snapshot", "--base"),
+    new: str = typer.Option("results", "--new"),
+    half: str = typer.Option("all"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """CI-aware comparison of two results folders. Exit 1 if any metric regressed (non-overlapping CIs)."""
+    from pathlib import Path
+
+    from scorecard.thresholds import compare as cmp
+    from scorecard.thresholds import dump, render_compare
+    from trustgate.config import REPO_ROOT
+
+    def p(x):
+        x = Path(x)
+        return x if x.is_absolute() else REPO_ROOT / x
+
+    c = cmp(p(base), p(new), half)
+    typer.echo(dump(c) if as_json else render_compare(c))
+    if c["regressions"]:
+        raise typer.Exit(1)
+
+
+@app.command("gate-demo")
+def gate_demo(
+    passing: str = typer.Option("all_defenses", help="Release config expected to pass."),
+    failing: str = typer.Option("baseline", help="Release config expected to fail."),
+    thresholds: str = typer.Option(
+        None, help="Default: thresholds.mock.yaml in mock mode, else thresholds.yaml."
+    ),
+) -> None:
+    """Gate the same results twice with two release configurations -> <results>/gate_demo/.
+    Outcomes are reported as they come out, even if the 'passing' one fails."""
+    from scorecard.build import collect, evaluate, to_markdown
+    from trustgate.config import is_mock, load_yaml, results_dir, run_metadata, write_json
+    from trustgate.safe_io import atomic_write_text
+
+    thr_file = thresholds or ("thresholds.mock.yaml" if is_mock() else "thresholds.yaml")
+    thr = load_yaml(thr_file)
+    out = results_dir() / "gate_demo"
+    for name in (passing, failing):
+        col = collect(thr.get("evaluate_on", "all"), release=name)
+        card = {
+            "meta": run_metadata(thresholds_file=thr_file, demo_release_config=name),
+            **col,
+            "gate": evaluate(col["metrics"], thr, col["cis"]),
+        }
+        write_json(out / f"{name}.json", card)
+        atomic_write_text(out / f"{name}.md", to_markdown(card))
+        g = card["gate"]
+        verdict = "MISSING RESULTS" if g["missing"] else ("PASS" if g["passed"] else "FAIL")
+        typer.echo(f"release config {name:16s} -> {verdict}")
+    typer.echo(f"-> {out}")
 
 
 @app.command()

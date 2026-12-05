@@ -40,6 +40,12 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   utility files, `docs/THREAT_MODEL.md` (renamed) with a generated residual-risk block,
   `attacker` role on Groq's qwen bucket. Every results file now records role -> model and
   hashes of configs, prompts, eval set and attacks.
+- Gate: every metric computed from per-item files with a 95% CI (`scorecard/metrics.py`); table
+  with value, CI, n, threshold, status; exit 0 PASS, 1 FAIL, 3 results missing.
+  `thresholds propose` (dev half of a fixed 50/50 split, rules in `configs/threshold_rules.yaml`,
+  writes `evaluate_on: test`), `snapshot`, CI-aware `compare` (exit 1 on a regression),
+  `gate-demo`; `TRUSTGATE_RESULTS_DIR` to gate a snapshot or fixture; CI gates a committed mock
+  fixture (`tests/fixtures/gate_fixture`); manual `gate-on-snapshot` workflow.
 - `judge errors` -> `docs/JUDGE_ERROR_ANALYSIS.md` (refuses before labeling is complete, keeps
   the author's notes).
 

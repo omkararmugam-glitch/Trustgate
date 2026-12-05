@@ -1,0 +1,36 @@
+name: gate-on-snapshot
+
+# Manual: compare a committed results snapshot against the current results (CI-aware: a
+# regression = non-overlapping 95% CIs). Both folders must be in the repository; real results
+# are produced locally (free-tier quota) and committed deliberately, never by CI.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Baseline snapshot folder"
+        default: "results/baseline_snapshot"
+      new:
+        description: "Folder with the new results"
+        default: "results"
+      half:
+        description: "all | dev | test"
+        default: "all"
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      TRUSTGATE_EMBEDDINGS: hashing
+      TRUSTGATE_PROGRESS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e .
+      - name: Compare
+        run: >
+          python -m trustgate compare --base "${{ inputs.base }}" --new "${{ inputs.new }}"
+          --half "${{ inputs.half }}"

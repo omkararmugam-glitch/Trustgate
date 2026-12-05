@@ -53,6 +53,13 @@ def results_dir(mock: bool | None = None) -> Path:
     a profile with ``results_subdir`` (configs/profiles.yaml) gets its own folder below that."""
     from trustgate.profiles import results_subdir
 
+    override = os.environ.get("TRUSTGATE_RESULTS_DIR")
+    if override:  # a snapshot or CI fixture, used as is (no mock/profile subfolders)
+        path = Path(override)
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
     mock = is_mock() if mock is None else mock
     path = RESULTS_DIR / "mock" if mock else RESULTS_DIR
     sub = results_subdir()

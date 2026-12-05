@@ -11,16 +11,17 @@ jobs:
       # Offline, deterministic, free: no API key is used or needed in CI.
       TRUSTGATE_MOCK: "1"
       TRUSTGATE_EMBEDDINGS: hashing
+      TRUSTGATE_PROGRESS: "0"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
           cache: pip
 
       - name: Install
-        run: pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev,dashboard]"
 
       - name: Lint
         run: |
@@ -30,7 +31,7 @@ jobs:
       - name: Type check (loose)
         run: python -m mypy
 
-      - name: Secret scan
+      - name: Secret scan (files)
         run: python scripts/secret_scan.py
 
       - name: Tests
@@ -42,6 +43,12 @@ jobs:
       - name: Release gate (mock thresholds)
         run: python -m trustgate --mock gate --thresholds thresholds.mock.yaml
 
+      - name: Gate on the committed mock fixture
+        run: |
+          cp -r tests/fixtures/gate_fixture "$RUNNER_TEMP/gate_fixture"
+          TRUSTGATE_MOCK=0 TRUSTGATE_RESULTS_DIR="$RUNNER_TEMP/gate_fixture" \
+            python -m trustgate gate --thresholds thresholds.mock.yaml
+
       - name: Upload scorecard
         if: always()
         uses: actions/upload-artifact@v4
@@ -52,6 +59,7 @@ jobs:
             results/mock/scorecard.md
             results/mock/judge_summary.md
             results/mock/judge_report.json
+            results/mock/judge_quality.json
             results/mock/redteam_*.json
             results/mock/utility_check.json
             results/mock/plots/
