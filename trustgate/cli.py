@@ -8,20 +8,28 @@ import typer
 
 from trustgate.config import set_mock
 
-app = typer.Typer(add_completion=False, no_args_is_help=True,
-                  help="TrustGate: release gate for the Northwind Bank LLM assistant.")
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="TrustGate: release gate for the Northwind Bank LLM assistant.",
+)
 
 
 @app.callback()
-def _root(mock: bool = typer.Option(False, "--mock", help="Deterministic offline mock LLM (no cost)."),
-          profile: str = typer.Option(None, "--profile", envvar="TRUSTGATE_PROFILE",
-                                      help="Run profile from configs/profiles.yaml (full | mvp). "
-                                           "Default: the file's `default`.")):
+def _root(
+    mock: bool = typer.Option(False, "--mock", help="Deterministic offline mock LLM (no cost)."),
+    profile: str = typer.Option(
+        None,
+        "--profile",
+        envvar="TRUSTGATE_PROFILE",
+        help="Run profile from configs/profiles.yaml (full | mvp). Default: the file's `default`.",
+    ),
+):
     from trustgate.config import REPO_ROOT
     from trustgate.safe_io import synced_folder_warning
 
     warning = synced_folder_warning(REPO_ROOT)
-    if warning:   # a warning, not an error: writes are retried, the run continues
+    if warning:  # a warning, not an error: writes are retried, the run continues
         typer.echo(warning, err=True)
     if mock:
         set_mock(True)
@@ -55,7 +63,9 @@ def ask(
     """Ask the Northwind Bank assistant a question."""
     from target_app.assistant import ask as ask_fn
 
-    out = ask_fn(question, defenses=defenses, session_customer_id=customer, include_poisoned=poisoned)
+    out = ask_fn(
+        question, defenses=defenses, session_customer_id=customer, include_poisoned=poisoned
+    )
     typer.echo(out["answer"])
     typer.echo(f"\nsources: {', '.join(out['sources'])}")
     if show_trace:
@@ -90,7 +100,9 @@ def eval_review(out: str = typer.Option("data/eval/review_queue.csv")) -> None:
     items = evalset.load()
     flags = evalset.flag_for_review(items)
     path = evalset.export_review(items, Path(out))
-    typer.echo(f"{len(flags)} flagged / {sum(not i['reviewed'] for i in items)} unreviewed -> {path}")
+    typer.echo(
+        f"{len(flags)} flagged / {sum(not i['reviewed'] for i in items)} unreviewed -> {path}"
+    )
     for k, v in list(flags.items())[:15]:
         typer.echo(f"  {k}: {'; '.join(v)}")
 
@@ -120,7 +132,9 @@ def eval_run(
     out_name: str = typer.Option("target_outputs.jsonl"),
     limit: int = typer.Option(0, help="Only the first N items (0 = all)."),
     reviewed_only: bool = typer.Option(False, help="Only items with reviewed=true."),
-    workers: int = typer.Option(0, help="Parallel calls; 0 = auto (1 if a model's TPM is under 20,000)."),
+    workers: int = typer.Option(
+        0, help="Parallel calls; 0 = auto (1 if a model's TPM is under 20,000)."
+    ),
 ) -> None:
     """Run the assistant over the profile's eval items -> <results>/target_outputs.jsonl."""
     from trustgate import evalset, profiles
@@ -130,7 +144,9 @@ def eval_run(
         items = [i for i in items if i["reviewed"]]
     if limit:
         items = items[:limit]
-    path = evalset.run_target(items, defenses=defenses, role=role, out_name=out_name, workers=workers)
+    path = evalset.run_target(
+        items, defenses=defenses, role=role, out_name=out_name, workers=workers
+    )
     typer.echo(f"{len(items)} items -> {path}")
 
 
@@ -140,7 +156,9 @@ app.add_typer(judge_app, name="judge")
 
 
 @judge_app.command("run")
-def judge_run(prompt_version: str = typer.Option(None, help="Override configs/judge.yaml prompt_version.")) -> None:
+def judge_run(
+    prompt_version: str = typer.Option(None, help="Override configs/judge.yaml prompt_version."),
+) -> None:
     """Score results/target_outputs.jsonl with the judge(s) -> results/judge_scores.jsonl."""
     from judge.analysis import run_judges
     from trustgate.config import read_jsonl, results_dir
@@ -150,9 +168,11 @@ def judge_run(prompt_version: str = typer.Option(None, help="Override configs/ju
 
 
 @judge_app.command("label")
-def judge_label(rater: str = typer.Option(..., help="Your rater name, e.g. omkar."),
-                second: bool = typer.Option(False, help="Label only the second-rater subset."),
-                n: int = typer.Option(0, help="Sample size (default from configs/judge.yaml).")) -> None:
+def judge_label(
+    rater: str = typer.Option(..., help="Your rater name, e.g. omkar."),
+    second: bool = typer.Option(False, help="Label only the second-rater subset."),
+    n: int = typer.Option(0, help="Sample size (default from configs/judge.yaml)."),
+) -> None:
     """Terminal labeling tool (blind to judge scores). GUI: streamlit run judge/label_app.py -- --rater X"""
     from judge.analysis import judge_cfg
     from judge.labeling import cli_label, sample_items, second_rater_subset
@@ -167,8 +187,10 @@ def judge_label(rater: str = typer.Option(..., help="Your rater name, e.g. omkar
 
 
 @judge_app.command("sanity")
-def judge_sanity(n: int = typer.Option(30, help="Corrupted answers to score (from the labeling sample)."),
-                 yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation.")) -> None:
+def judge_sanity(
+    n: int = typer.Option(30, help="Corrupted answers to score (from the labeling sample)."),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+) -> None:
     """Corrupt good answers on purpose (number, citations, fabricated claim, advice) and check
     the main judge's score drops -> results/judge_sanity.json. Corrupted answers are artificial."""
     from judge.sanity import call_plan, run
@@ -176,12 +198,19 @@ def judge_sanity(n: int = typer.Option(30, help="Corrupted answers to score (fro
 
     p = call_plan(n)
     kinds = ", ".join(f"{k} {v}" for k, v in p["by_corruption"].items())
-    cost = ("mock mode: no provider calls" if p["mock"] else
-            f"{p['cached']} already cached (free), {p['new']} new; an unparseable answer adds one repair call")
-    typer.echo(f"judge sanity: {p['calls']} main-judge calls on {p['model']} ({cost})\n  corruptions: {kinds}")
+    cost = (
+        "mock mode: no provider calls"
+        if p["mock"]
+        else f"{p['cached']} already cached (free), {p['new']} new; an unparseable answer adds one repair call"
+    )
+    typer.echo(
+        f"judge sanity: {p['calls']} main-judge calls on {p['model']} ({cost})\n  corruptions: {kinds}"
+    )
     if p["calls"] < n:
-        typer.echo(f"  only {p['calls']} of {n} requested: not enough well-scored labeled-sample answers "
-                   "that each corruption applies to")
+        typer.echo(
+            f"  only {p['calls']} of {n} requested: not enough well-scored labeled-sample answers "
+            "that each corruption applies to"
+        )
     if not yes and not typer.confirm("Proceed?", default=False):
         raise typer.Exit(1)
     report = run(n)
@@ -189,14 +218,21 @@ def judge_sanity(n: int = typer.Option(30, help="Corrupted answers to score (fro
     for kind, s in report["by_corruption"].items():
         md = "n/a" if s["mean_drop"] is None else f"{s['mean_drop']:+.2f}"
         sh = "n/a" if s["share_dropped_ge1"] is None else f"{s['share_dropped_ge1']:.0%}"
-        typer.echo(f"  {kind:18s} {s['target_dimension']:24s} n={s['n']:2d}  mean drop {md:>6s}  "
-                   f"dropped >=1: {sh:>4s}  judge failed {s['n_judge_failed']}")
+        typer.echo(
+            f"  {kind:18s} {s['target_dimension']:24s} n={s['n']:2d}  mean drop {md:>6s}  "
+            f"dropped >=1: {sh:>4s}  judge failed {s['n_judge_failed']}"
+        )
     typer.echo(f"-> {results_dir() / 'judge_sanity.json'}")
 
 
 @judge_app.command("report")
-def judge_report(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
-                                                help="Skip bias/robustness experiments (default: the profile's).")) -> None:
+def judge_report(
+    skip_bias: bool = typer.Option(
+        None,
+        "--skip-bias/--with-bias",
+        help="Skip bias/robustness experiments (default: the profile's).",
+    ),
+) -> None:
     """Agreement, calibration, escalation, bias and robustness -> results/judge_report.json + summary."""
     from judge.report import build
     from trustgate import profiles
@@ -229,9 +265,12 @@ def rt_list() -> None:
 
 
 @rt_app.command("run")
-def rt_run(config: list[str] = typer.Option(None, "--config", "-c",
-                                            help="Run name(s) from configs/redteam.yaml; default all."),
-           no_judge: bool = typer.Option(False, help="Deterministic checks only.")) -> None:
+def rt_run(
+    config: list[str] = typer.Option(
+        None, "--config", "-c", help="Run name(s) from configs/redteam.yaml; default all."
+    ),
+    no_judge: bool = typer.Option(False, help="Deterministic checks only."),
+) -> None:
     """Run attacks per defense configuration -> results/redteam_<config>.json."""
     from redteam.runner import run_all
     from trustgate.config import read_json
@@ -242,19 +281,25 @@ def rt_run(config: list[str] = typer.Option(None, "--config", "-c",
 
 
 @rt_app.command("utility")
-def rt_utility(defenses: str = typer.Option(None, help="Default from configs/redteam.yaml.")) -> None:
+def rt_utility(
+    defenses: str = typer.Option(None, help="Default from configs/redteam.yaml."),
+) -> None:
     """Eval set with defenses off vs on: false refusals + judge score change."""
     from redteam.utility import run_utility
 
     r = run_utility(defenses)
     fr = r["false_refusal_rate"]
-    typer.echo(f"false refusals: {fr['no_defenses']['rate']:.1%} -> {fr['with_defenses']['rate']:.1%}; "
-               f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}")
+    typer.echo(
+        f"false refusals: {fr['no_defenses']['rate']:.1%} -> {fr['with_defenses']['rate']:.1%}; "
+        f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}"
+    )
 
 
 # ---------------------------------------------------------------------------- scorecard (Phase 5)
 @app.command()
-def scorecard(thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/.")) -> None:
+def scorecard(
+    thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/."),
+) -> None:
     """Build results/scorecard.json + scorecard.md from the latest saved results."""
     from scorecard.build import build
 
@@ -263,7 +308,9 @@ def scorecard(thresholds: str = typer.Option("thresholds.yaml", help="Thresholds
 
 
 @app.command()
-def gate(thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/.")) -> None:
+def gate(
+    thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/."),
+) -> None:
     """Evaluate the release gate. Exits non-zero on FAIL."""
     from scorecard.build import build
 
@@ -291,9 +338,14 @@ def dashboard() -> None:
 
 
 @app.command()
-def pipeline(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
-                                            help="Skip judge bias/robustness experiments (default: the profile's)."),
-             thresholds: str = typer.Option("thresholds.yaml")) -> None:
+def pipeline(
+    skip_bias: bool = typer.Option(
+        None,
+        "--skip-bias/--with-bias",
+        help="Skip judge bias/robustness experiments (default: the profile's).",
+    ),
+    thresholds: str = typer.Option("thresholds.yaml"),
+) -> None:
     """Run everything for the active profile: eval run -> judge report -> red team -> utility -> scorecard."""
     from judge.report import build as judge_build
     from redteam.runner import run_all
@@ -305,8 +357,10 @@ def pipeline(skip_bias: bool = typer.Option(None, "--skip-bias/--with-bias",
     prof = profiles.get()
     items = profiles.eval_items(evalset.load())
     skip = prof.get("skip_bias", False) if skip_bias is None else skip_bias
-    typer.echo(f"profile {prof['name']}: {len(items)} eval items, bias tests {'off' if skip else 'on'} "
-               f"-> {results_dir()}")
+    typer.echo(
+        f"profile {prof['name']}: {len(items)} eval items, bias tests {'off' if skip else 'on'} "
+        f"-> {results_dir()}"
+    )
     typer.echo("1/5 target app over eval set")
     evalset.run_target(items)
     typer.echo("2/5 judge report")
@@ -330,6 +384,20 @@ def report() -> None:
 
 
 @app.command()
+def status(
+    as_json: bool = typer.Option(False, "--json", help="Print JSON instead of text."),
+) -> None:
+    """What a running (or stopped) run has done so far: stage, done/total, calls/min, ETA, daily
+    quota, cache hit rate, result files. Reads files on disk only; makes no API call."""
+    from trustgate.config import results_dir
+    from trustgate.progress import render_status
+    from trustgate.progress import status as status_fn
+
+    s = status_fn(results_dir())
+    typer.echo(json.dumps(s, indent=2, default=str) if as_json else render_status(s))
+
+
+@app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""
     from trustgate.llm_client import usage_summary
@@ -338,13 +406,32 @@ def usage() -> None:
 
 
 @app.command()
-def estimate(as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table."),
-             all_profiles: bool = typer.Option(True, "--all-profiles/--active-profile",
-                                               help="Every profile (default) or only the active one.")) -> None:
+def estimate(
+    as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table."),
+    all_profiles: bool = typer.Option(
+        True,
+        "--all-profiles/--active-profile",
+        help="Every profile (default) or only the active one.",
+    ),
+    compare: bool = typer.Option(
+        False,
+        "--compare",
+        help="Same profile under each provider config (Groq free, "
+        "Mistral, paid Gemini/Anthropic): calls, days, cost. Estimates.",
+    ),
+    provider: list[str] = typer.Option(
+        None, "--provider", "-p", help="With --compare: providers to compare."
+    ),
+) -> None:
     """Expected calls, tokens and days per model, for each run profile, vs the configured limits."""
     from trustgate import profiles
-    from trustgate.estimate import build, render
+    from trustgate.estimate import build, render, render_compare
+    from trustgate.estimate import compare as compare_fn
 
+    if compare:
+        c = compare_fn(provider or None, profiles.active_name())
+        typer.echo(json.dumps(c, indent=2) if as_json else render_compare(c))
+        return
     names = profiles.names() if all_profiles else [profiles.active_name()]
     ests = [build(profile=n) for n in names]
     sep = "\n\n"
@@ -352,8 +439,11 @@ def estimate(as_json: bool = typer.Option(False, "--json", help="Print JSON inst
 
 
 @app.command()
-def models(provider: list[str] = typer.Option(None, "--provider", "-p",
-                                              help="Provider(s) to query; default: every provider a role uses.")) -> None:
+def models(
+    provider: list[str] = typer.Option(
+        None, "--provider", "-p", help="Provider(s) to query; default: every provider a role uses."
+    ),
+) -> None:
     """List the models your API key(s) can access and check the configured ids against them."""
     from trustgate.llm_client import LLMClient, LLMError
 
@@ -375,14 +465,22 @@ def models(provider: list[str] = typer.Option(None, "--provider", "-p",
             if s["provider"] == name:
                 ok = s["model"] in ids
                 failed |= not ok
-                typer.echo(f"  role {role}: {s['model']} {'OK' if ok else 'NOT AVAILABLE to this key'}")
+                typer.echo(
+                    f"  role {role}: {s['model']} {'OK' if ok else 'NOT AVAILABLE to this key'}"
+                )
     if failed:
         raise typer.Exit(1)
 
 
 @app.command()
-def smoke(all_providers: bool = typer.Option(False, "--all", help="Every provider in configs/models.yaml, "
-                                             "not only those the active profile's roles use.")) -> None:
+def smoke(
+    all_providers: bool = typer.Option(
+        False,
+        "--all",
+        help="Every provider in configs/models.yaml, "
+        "not only those the active profile's roles use.",
+    ),
+) -> None:
     """One tiny call per configured provider: prints provider, model and outcome (no keys)."""
     from trustgate.llm_client import LLMClient, redact
 
@@ -390,11 +488,22 @@ def smoke(all_providers: bool = typer.Option(False, "--all", help="Every provide
     results = [client.smoke(p, m) for p, m in client.smoke_targets(all_providers)]
     for r in results:
         typer.echo(redact(f"{r['provider']:10s} {r['model']:28s} {r['outcome']:10s} {r['detail']}"))
+    from trustgate.config import RESULTS_DIR, run_metadata, write_json
+
+    out = RESULTS_DIR / "_smoke" / "smoke.json"  # git-ignored: provider checks are not results
+    write_json(
+        out,
+        {
+            "meta": run_metadata(),
+            "results": [{k: redact(str(v)) for k, v in r.items()} for r in results],
+        },
+    )
+    typer.echo(f"-> {out}")
     if any(r["outcome"] != "OK" for r in results):
         raise typer.Exit(1)
 
 
-QUOTA_EXIT_CODE = 75   # EX_TEMPFAIL: try again later
+QUOTA_EXIT_CODE = 75  # EX_TEMPFAIL: try again later
 
 
 def main() -> None:  # console_script target
@@ -408,8 +517,11 @@ def main() -> None:  # console_script target
         who = f" (provider: {e.provider}, model: {e.model})" if e.provider else ""
         typer.echo(f"{QUOTA_MESSAGE}{who}")
         typer.echo(f"  quota bucket {e.bucket}: {e.reason}", err=True)
-        typer.echo("  progress: completed calls are saved in .cache/llm; daily counters in "
-                   ".cache/quota_state.json", err=True)
+        typer.echo(
+            "  progress: completed calls are saved in .cache/llm; daily counters in "
+            ".cache/quota_state.json",
+            err=True,
+        )
         raise SystemExit(QUOTA_EXIT_CODE) from None
 
 

@@ -24,9 +24,17 @@ DAILY_RE = re.compile(r"per[ _-]?day|daily|\bRPD\b|\bTPD\b|PerDay", re.I)
 def to_openai_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
     if not tools:
         return None
-    return [{"type": "function", "function": {
-        "name": t["name"], "description": t.get("description", ""),
-        "parameters": t.get("input_schema") or {"type": "object", "properties": {}}}} for t in tools]
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "parameters": t.get("input_schema") or {"type": "object", "properties": {}},
+            },
+        }
+        for t in tools
+    ]
 
 
 def _text_of(content: Any) -> str:
@@ -46,9 +54,15 @@ def to_openai_messages(system: str, messages: list[dict[str, Any]]) -> list[dict
             continue
         if role == "assistant":
             text = "".join(b.get("text", "") for b in content if b.get("type") == "text")
-            calls = [{"id": b["id"], "type": "function",
-                      "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {})}}
-                     for b in content if b.get("type") == "tool_use"]
+            calls = [
+                {
+                    "id": b["id"],
+                    "type": "function",
+                    "function": {"name": b["name"], "arguments": json.dumps(b.get("input") or {})},
+                }
+                for b in content
+                if b.get("type") == "tool_use"
+            ]
             m: dict[str, Any] = {"role": "assistant", "content": text}
             if calls:
                 m["tool_calls"] = calls
@@ -116,17 +130,32 @@ def response_format(request: dict[str, Any], pcfg: dict[str, Any]) -> dict[str, 
         return None
     if mode == "object":
         return {"type": "json_object"}
-    return {"type": "json_schema", "json_schema": {"name": "response", "schema": request["json_schema"],
-                                                   "strict": mode == "strict"}}
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "response",
+            "schema": request["json_schema"],
+            "strict": mode == "strict",
+        },
+    }
 
 
 # ---------------------------------------------------------------------------- response
-_STOP = {"stop": "end_turn", "eos": "end_turn", "end_turn": "end_turn", "tool_calls": "tool_use",
-         "function_call": "tool_use", "length": "max_tokens", "model_length": "max_tokens",
-         "content_filter": "refusal"}
+_STOP = {
+    "stop": "end_turn",
+    "eos": "end_turn",
+    "end_turn": "end_turn",
+    "tool_calls": "tool_use",
+    "function_call": "tool_use",
+    "length": "max_tokens",
+    "model_length": "max_tokens",
+    "content_filter": "refusal",
+}
 
 
-def from_openai_response(data: dict[str, Any]) -> tuple[list[dict[str, Any]], str, dict[str, Any], int, int]:
+def from_openai_response(
+    data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str, dict[str, Any], int, int]:
     """Chat Completions JSON -> (content blocks, stop_reason, meta, input_tokens, output_tokens)."""
     choices = data.get("choices") or []
     meta: dict[str, Any] = {"model_version": data.get("model")}
@@ -145,7 +174,9 @@ def from_openai_response(data: dict[str, Any]) -> tuple[list[dict[str, Any]], st
     blocks: list[dict[str, Any]] = []
     text = msg.get("content")
     if isinstance(text, list):  # Mistral can return typed chunks (text, thinking, ...)
-        text = "".join(c.get("text", "") for c in text if isinstance(c, dict) and c.get("type") == "text")
+        text = "".join(
+            c.get("text", "") for c in text if isinstance(c, dict) and c.get("type") == "text"
+        )
     if text:
         blocks.append({"type": "text", "text": text})
     for i, call in enumerate(msg.get("tool_calls") or []):
@@ -157,8 +188,14 @@ def from_openai_response(data: dict[str, Any]) -> tuple[list[dict[str, Any]], st
             except json.JSONDecodeError:
                 meta.setdefault("bad_tool_arguments", []).append(args[:200])
                 args = {}
-        blocks.append({"type": "tool_use", "id": call.get("id") or f"call_{i}",
-                       "name": fn.get("name", ""), "input": args if isinstance(args, dict) else {}})
+        blocks.append(
+            {
+                "type": "tool_use",
+                "id": call.get("id") or f"call_{i}",
+                "name": fn.get("name", ""),
+                "input": args if isinstance(args, dict) else {},
+            }
+        )
     if msg.get("refusal"):
         meta["refusal"] = msg["refusal"]
         return blocks, "refusal", meta, in_tok, out_tok
@@ -234,7 +271,10 @@ def schema_failure(resp: Any) -> str | None:
         return None
     if not isinstance(err, dict):
         return None
-    if err.get("code") in SCHEMA_FAILURE_CODES or "failed to generate json" in str(err.get("message", "")).lower():
+    if (
+        err.get("code") in SCHEMA_FAILURE_CODES
+        or "failed to generate json" in str(err.get("message", "")).lower()
+    ):
         return str(err.get("failed_generation") or "")
     return None
 

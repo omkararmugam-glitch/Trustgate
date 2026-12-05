@@ -88,7 +88,8 @@ def run_metadata(**extra: Any) -> dict[str, Any]:
         "mode": mode(),
         "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": git_commit(),
-        "provider": os.environ.get("TRUSTGATE_PROVIDER") or load_yaml("models.yaml").get("provider"),
+        "provider": os.environ.get("TRUSTGATE_PROVIDER")
+        or load_yaml("models.yaml").get("provider"),
         "profile": _profile_name(),
         **extra,
     }
@@ -111,7 +112,9 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> Path:
     """Atomic, retried write (see safe_io); raises only if the file stays locked."""
     from trustgate.safe_io import atomic_write_text
 
-    atomic_write_text(path, "".join(json.dumps(r, ensure_ascii=False, default=str) + NEWLINE for r in rows))
+    atomic_write_text(
+        path, "".join(json.dumps(r, ensure_ascii=False, default=str) + NEWLINE for r in rows)
+    )
     return path
 
 

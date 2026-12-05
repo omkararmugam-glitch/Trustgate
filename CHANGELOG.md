@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes. Dates are commit dates. Results are never listed here: they live in
+`results/` and in the generated blocks of the README and docs.
+
+## [Unreleased]
+
+### Added
+- `python -m trustgate ...` entry point (`trustgate/__main__.py`), so no `.exe` launcher is needed on Windows.
+- Live progress line for `pipeline`, `eval run`, `judge run`, `judge report` (bias/robustness) and
+  `redteam run`: stage, done/total, calls/min, tokens/min, ETA, daily quota used/left, cache hit rate.
+- `python -m trustgate status`: reads `.cache/progress.json`, quota state, usage log and result
+  files. No API calls.
+- `estimate --compare`: the same profile under each provider config (calls, days, list-price cost),
+  labelled as estimates.
+- `LICENSE` (MIT), this changelog, `tasks.ps1` and `Makefile`, `scripts/secret_scan.py`,
+  `scripts/cache_key_guard.py`, mypy config, pre-commit hooks (ruff, whitespace, secret scan).
+- Smoke-test output goes to `results/_smoke/` (git-ignored).
+
+## 2026-12-04
+- Retrieval falls back to exact numpy search when FAISS cannot load (`6863c14`).
+- Per-minute 429s are waited out without using retry attempts; shared TPM reservation of
+  prompt + max_tokens; one worker when a model's TPM is low (`0b97970`).
+- `judge sanity`: does the main judge catch deliberately broken answers? (`ce515bd`)
+- Labeling app shows dollar amounts literally, not as LaTeX (`ae1aa2e`).
+- Survive Windows/OneDrive file locks: retried atomic writes, safe quota saves (`43b0f51`).
+
+## 2026-12-03
+- Production main judge (`openai/gpt-oss-20b`), labeling-sample-first run order, per-day plan (`5ffe371`).
+- MVP profile, judge JSON robustness, citation fixes, per-model estimate (`5c648d4`).
+- Free-tier default: every role on Groq (`e9b8c92`).
+
+## 2026-12-02
+- Second judge on the labeled subset; `smoke`; named quota stops (`f456d71`).
+- Free-tier providers, daily-quota guard, resumable runs, `estimate` (`52e6b6c`).
+- Eval set review complete: 180/180 items reviewed (`0a16575`).
+
+## 2026-12-01
+- Phases 0-6: project setup, RAG assistant over 17 synthetic documents, 180-item eval set,
+  judge module, red-team module (54 attacks, 4 defenses), scorecard and gate, README generators.

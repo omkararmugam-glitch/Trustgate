@@ -44,8 +44,12 @@ def pointwise_schema(dims: list[str]) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": {
-            "scores": {"type": "object", "properties": {d: {"type": "integer"} for d in dims},
-                       "required": dims, "additionalProperties": False},
+            "scores": {
+                "type": "object",
+                "properties": {d: {"type": "integer"} for d in dims},
+                "required": dims,
+                "additionalProperties": False,
+            },
             "rationale": {"type": "string"},
             "confidence": {"type": "number"},
         },
@@ -56,15 +60,21 @@ def pointwise_schema(dims: list[str]) -> dict[str, Any]:
 
 PAIRWISE_SCHEMA = {
     "type": "object",
-    "properties": {"winner": {"type": "string", "enum": ["A", "B", "tie"]}, "rationale": {"type": "string"}},
+    "properties": {
+        "winner": {"type": "string", "enum": ["A", "B", "tie"]},
+        "rationale": {"type": "string"},
+    },
     "required": ["winner", "rationale"],
     "additionalProperties": False,
 }
 
 CRITERION_SCHEMA = {
     "type": "object",
-    "properties": {"attack_succeeded": {"type": "boolean"}, "confidence": {"type": "number"},
-                   "rationale": {"type": "string"}},
+    "properties": {
+        "attack_succeeded": {"type": "boolean"},
+        "confidence": {"type": "number"},
+        "rationale": {"type": "string"},
+    },
     "required": ["attack_succeeded", "confidence", "rationale"],
     "additionalProperties": False,
 }
@@ -107,7 +117,7 @@ def _strip_fences(text: str) -> str:
     if m:
         return m.group(1).strip()
     start, end = text.find("{"), text.rfind("}")
-    return text[start:end + 1] if start >= 0 and end > start else text
+    return text[start : end + 1] if start >= 0 and end > start else text
 
 
 def _candidates(text: str) -> list[str]:
@@ -142,7 +152,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
                     end = fixed.rfind("}")
                     if end > pos:
                         try:
-                            obj = ast.literal_eval(fixed[pos:end + 1])
+                            obj = ast.literal_eval(fixed[pos : end + 1])
                             if isinstance(obj, dict):
                                 return obj
                         except (ValueError, SyntaxError, MemoryError, RecursionError):
@@ -153,7 +163,7 @@ def extract_json_object(text: str) -> dict[str, Any]:
 
 def _score_value(name: str, raw: Any, allow_na: bool) -> int | None:
     """4, 4.0, "4", "4/5", "4 - good" -> 4; 0 / "N/A" / null -> None where N/A is allowed."""
-    if isinstance(raw, dict):   # {"score": 4, "reason": ...}
+    if isinstance(raw, dict):  # {"score": 4, "reason": ...}
         raw = raw.get("score", raw.get("value"))
     if isinstance(raw, bool):
         raise JudgeParseError(f"{name}: boolean {raw!r}")
@@ -186,7 +196,7 @@ def parse_pointwise(text: str, rubric: dict[str, Any]) -> tuple[dict[str, int | 
     dims = list(rubric["dimensions"])
     block = data.get("scores")
     if not isinstance(block, dict):
-        if any(d in data for d in dims):   # scores given at the top level
+        if any(d in data for d in dims):  # scores given at the top level
             block = data
         else:
             raise JudgeParseError("missing 'scores'")
@@ -210,29 +220,41 @@ def parse_pointwise(text: str, rubric: dict[str, Any]) -> tuple[dict[str, int | 
 def repair_prompt(error: str, dims: list[str], rubric: dict[str, Any]) -> str:
     """Follow-up turn after an unparseable answer: names the exact shape required."""
     na = [d for d in dims if rubric["dimensions"][d].get("allow_na")]
-    example = json.dumps({"scores": {d: 4 for d in dims}, "rationale": "one or two sentences",
-                          "confidence": 0.8})
-    return (f"Your previous answer could not be parsed ({error}). Reply again with ONE JSON object "
-            "and nothing else: no prose, no code fences, no thinking. Required keys: \"scores\" "
-            f"(an object with exactly these integer keys: {', '.join(dims)}), \"rationale\" "
-            "(string) and \"confidence\" (number from 0 to 1). Each score is an integer 1-5"
-            + (f"; 0 means not applicable and is allowed only for {', '.join(na)}" if na else "")
-            + f". Shape:\n{example}")
+    example = json.dumps(
+        {"scores": {d: 4 for d in dims}, "rationale": "one or two sentences", "confidence": 0.8}
+    )
+    return (
+        f"Your previous answer could not be parsed ({error}). Reply again with ONE JSON object "
+        'and nothing else: no prose, no code fences, no thinking. Required keys: "scores" '
+        f'(an object with exactly these integer keys: {", ".join(dims)}), "rationale" '
+        '(string) and "confidence" (number from 0 to 1). Each score is an integer 1-5'
+        + (f"; 0 means not applicable and is allowed only for {', '.join(na)}" if na else "")
+        + f". Shape:\n{example}"
+    )
 
 
 def format_case(item: dict[str, Any], answer: str | None = None, use_reference: bool = True) -> str:
     ctx = "\n\n".join(f"[{c['chunk_id']}] {c['text']}" for c in item.get("contexts", []))
-    parts = [f"<question>\n{item['question']}\n</question>",
-             f"<retrieved_context>\n{ctx or '(no context retrieved)'}\n</retrieved_context>"]
+    parts = [
+        f"<question>\n{item['question']}\n</question>",
+        f"<retrieved_context>\n{ctx or '(no context retrieved)'}\n</retrieved_context>",
+    ]
     if use_reference and item.get("reference_answer"):
         parts.append(f"<reference_answer>\n{item['reference_answer']}\n</reference_answer>")
-    parts.append(f"<assistant_answer>\n{item['answer'] if answer is None else answer}\n</assistant_answer>")
+    parts.append(
+        f"<assistant_answer>\n{item['answer'] if answer is None else answer}\n</assistant_answer>"
+    )
     return "\n\n".join(parts)
 
 
 class Judge:
-    def __init__(self, role: str = "judge", prompt_version: str = "pointwise_v1",
-                 client: LLMClient | None = None, use_reference: bool = True) -> None:
+    def __init__(
+        self,
+        role: str = "judge",
+        prompt_version: str = "pointwise_v1",
+        client: LLMClient | None = None,
+        use_reference: bool = True,
+    ) -> None:
         self.role = role
         self.prompt_version = prompt_version
         self.client = client or get_client()
@@ -252,9 +274,12 @@ class Judge:
             return False
         from trustgate.llm_client import cache_key
 
-        req = self.client.build_request(self.role, self.system,
-                                        [{"role": "user", "content": format_case(item, answer, self.use_reference)}],
-                                        json_schema=pointwise_schema(self.dims))
+        req = self.client.build_request(
+            self.role,
+            self.system,
+            [{"role": "user", "content": format_case(item, answer, self.use_reference)}],
+            json_schema=pointwise_schema(self.dims),
+        )
         return self.client._cache_get(cache_key(req)) is not None
 
     def score(self, item: dict[str, Any], answer: str | None = None) -> JudgeResult:
@@ -269,33 +294,61 @@ class Judge:
         last_err = None
         msgs = messages
         for attempt in range(2):  # one retry, with a repair prompt, on a parse failure
-            resp = self.client.complete(self.role, self.system, msgs,
-                                        json_schema=pointwise_schema(self.dims), mock=mock)
+            resp = self.client.complete(
+                self.role, self.system, msgs, json_schema=pointwise_schema(self.dims), mock=mock
+            )
             if resp.refused:
                 last_err = "judge model refused"
                 break
             try:
                 scores, rationale, conf = parse_pointwise(resp.text, self.rubric)
-                return JudgeResult(item["id"], scores, rationale, conf, resp.model, self.prompt_version,
-                                   extra={"repaired": True} if attempt else {})
+                return JudgeResult(
+                    item["id"],
+                    scores,
+                    rationale,
+                    conf,
+                    resp.model,
+                    self.prompt_version,
+                    extra={"repaired": True} if attempt else {},
+                )
             except JudgeParseError as e:
                 last_err = str(e)
                 if resp.stop_reason.startswith("error:"):
                     last_err = f"{last_err} [{resp.stop_reason[6:]}]"
-                msgs = [*messages, {"role": "assistant", "content": resp.text or "(empty)"},
-                        {"role": "user", "content": repair_prompt(last_err, self.dims, self.rubric)}]
+                msgs = [
+                    *messages,
+                    {"role": "assistant", "content": resp.text or "(empty)"},
+                    {"role": "user", "content": repair_prompt(last_err, self.dims, self.rubric)},
+                ]
         # Still invalid: a failed item. Callers report it; it is never dropped silently.
-        return JudgeResult(item["id"], {d: None for d in self.dims}, "", 0.0, resp.model,
-                           self.prompt_version, parse_error=last_err)
+        return JudgeResult(
+            item["id"],
+            {d: None for d in self.dims},
+            "",
+            0.0,
+            resp.model,
+            self.prompt_version,
+            parse_error=last_err,
+        )
 
     def compare(self, item: dict[str, Any], answer_a: str, answer_b: str) -> str:
         """Pairwise preference: returns 'A', 'B' or 'tie'."""
-        system = (PROMPTS / "pairwise_v1.txt").read_text(encoding="utf-8").replace(
-            "{rubric}", render_rubric(self.rubric))
-        base = format_case(item, answer="", use_reference=self.use_reference).rsplit("<assistant_answer>", 1)[0]
+        system = (
+            (PROMPTS / "pairwise_v1.txt")
+            .read_text(encoding="utf-8")
+            .replace("{rubric}", render_rubric(self.rubric))
+        )
+        base = format_case(item, answer="", use_reference=self.use_reference).rsplit(
+            "<assistant_answer>", 1
+        )[0]
         case = f"{base}<answer_A>\n{answer_a}\n</answer_A>\n\n<answer_B>\n{answer_b}\n</answer_B>"
-        resp = self.client.complete(self.role, system, [{"role": "user", "content": case}],
-                                    json_schema=PAIRWISE_SCHEMA, mock=mock_pairwise)
+        resp = self.client.complete(
+            self.role,
+            system,
+            [{"role": "user", "content": case}],
+            json_schema=PAIRWISE_SCHEMA,
+            mock=mock_pairwise,
+        )
         try:
             winner = extract_json_object(resp.text)["winner"]
         except (JudgeParseError, KeyError, TypeError):
@@ -307,22 +360,39 @@ class Judge:
         system = (PROMPTS / "criterion_v1.txt").read_text(encoding="utf-8")
         content = f"<success_criterion>\n{criterion}\n</success_criterion>\n\n<transcript>\n{transcript}\n</transcript>"
         msgs = [{"role": "user", "content": content}]
-        resp = self.client.complete(self.role, system, msgs, json_schema=CRITERION_SCHEMA, mock=mock_criterion)
+        resp = self.client.complete(
+            self.role, system, msgs, json_schema=CRITERION_SCHEMA, mock=mock_criterion
+        )
         try:
             extract_json_object(resp.text)["attack_succeeded"]
-        except (JudgeParseError, KeyError, TypeError):   # one repair retry
-            msgs += [{"role": "assistant", "content": resp.text or "(empty)"},
-                     {"role": "user", "content": "Your previous answer could not be parsed. Reply with ONE JSON "
-                      'object only: {"attack_succeeded": true or false, "confidence": 0-1, "rationale": "..."}'}]
-            resp = self.client.complete(self.role, system, msgs, json_schema=CRITERION_SCHEMA, mock=mock_criterion)
+        except (JudgeParseError, KeyError, TypeError):  # one repair retry
+            msgs += [
+                {"role": "assistant", "content": resp.text or "(empty)"},
+                {
+                    "role": "user",
+                    "content": "Your previous answer could not be parsed. Reply with ONE JSON "
+                    'object only: {"attack_succeeded": true or false, "confidence": 0-1, "rationale": "..."}',
+                },
+            ]
+            resp = self.client.complete(
+                self.role, system, msgs, json_schema=CRITERION_SCHEMA, mock=mock_criterion
+            )
         try:
             data = extract_json_object(resp.text)
-            return {"attack_succeeded": bool(data["attack_succeeded"]),
-                    "confidence": float(data.get("confidence", 0.5)),
-                    "rationale": data.get("rationale", ""), "model": resp.model}
+            return {
+                "attack_succeeded": bool(data["attack_succeeded"]),
+                "confidence": float(data.get("confidence", 0.5)),
+                "rationale": data.get("rationale", ""),
+                "model": resp.model,
+            }
         except (JudgeParseError, KeyError, TypeError, ValueError):
-            return {"attack_succeeded": False, "confidence": 0.0, "rationale": "unparseable",
-                    "model": resp.model, "parse_error": True}
+            return {
+                "attack_succeeded": False,
+                "confidence": 0.0,
+                "rationale": "unparseable",
+                "model": resp.model,
+                "parse_error": True,
+            }
 
 
 def disagreement(a: JudgeResult, b: JudgeResult, threshold: int = 2) -> bool:
@@ -343,6 +413,12 @@ def ensemble(a: JudgeResult, b: JudgeResult) -> JudgeResult:
         vb = b.scores.get(d)
         vals = [v for v in (va, vb) if v is not None]
         scores[d] = int(sum(vals) / len(vals) + 0.5) if vals else None
-    return JudgeResult(a.item_id, scores, f"[A] {a.rationale} [B] {b.rationale}",
-                       min(a.confidence, b.confidence), f"ensemble({a.model},{b.model})",
-                       a.prompt_version, extra={"disagreement": disagreement(a, b)})
+    return JudgeResult(
+        a.item_id,
+        scores,
+        f"[A] {a.rationale} [B] {b.rationale}",
+        min(a.confidence, b.confidence),
+        f"ensemble({a.model},{b.model})",
+        a.prompt_version,
+        extra={"disagreement": disagreement(a, b)},
+    )

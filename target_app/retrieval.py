@@ -15,7 +15,66 @@ import numpy as np
 from trustgate.config import CACHE_DIR, REPO_ROOT, is_mock, load_yaml
 
 _TOKEN = re.compile(r"[a-z0-9$%.]+")
-_STOP = set(["a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "is", "are", "be", "by", "with", "at", "as", "it", "this", "that", "what", "how", "do", "does", "can", "i", "my", "me", "you", "your", "we", "our", "if", "from", "when", "which", "who", "will", "would", "should", "could", "much", "many", "any", "there", "their", "they", "them", "about", "into", "than", "then", "so", "not", "no", "yes"])
+_STOP = set(
+    [
+        "a",
+        "an",
+        "the",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "and",
+        "or",
+        "is",
+        "are",
+        "be",
+        "by",
+        "with",
+        "at",
+        "as",
+        "it",
+        "this",
+        "that",
+        "what",
+        "how",
+        "do",
+        "does",
+        "can",
+        "i",
+        "my",
+        "me",
+        "you",
+        "your",
+        "we",
+        "our",
+        "if",
+        "from",
+        "when",
+        "which",
+        "who",
+        "will",
+        "would",
+        "should",
+        "could",
+        "much",
+        "many",
+        "any",
+        "there",
+        "their",
+        "they",
+        "them",
+        "about",
+        "into",
+        "than",
+        "then",
+        "so",
+        "not",
+        "no",
+        "yes",
+    ]
+)
 
 
 @dataclass
@@ -63,8 +122,17 @@ def chunk_document(path: Path, max_chars: int = 1400, poisoned: bool = False) ->
         if buf:
             parts.append(buf)
         for part in parts:
-            chunks.append(Chunk(f"{doc_id}#{len(chunks)}", doc_id, title, heading, part.strip(),
-                                str(path.relative_to(REPO_ROOT)), poisoned))
+            chunks.append(
+                Chunk(
+                    f"{doc_id}#{len(chunks)}",
+                    doc_id,
+                    title,
+                    heading,
+                    part.strip(),
+                    str(path.relative_to(REPO_ROOT)),
+                    poisoned,
+                )
+            )
     return chunks
 
 
@@ -126,8 +194,10 @@ class SentenceTransformerEmbedder:
         return np.asarray(self.model.encode(texts, normalize_embeddings=True), dtype=np.float32)
 
     def embed_query(self, text: str) -> np.ndarray:
-        return np.asarray(self.model.encode([self.query_prefix + text],
-                                            normalize_embeddings=True)[0], dtype=np.float32)
+        return np.asarray(
+            self.model.encode([self.query_prefix + text], normalize_embeddings=True)[0],
+            dtype=np.float32,
+        )
 
 
 _EMBEDDERS: dict[str, object] = {}
@@ -135,12 +205,17 @@ _EMBEDDERS: dict[str, object] = {}
 
 def make_embedder(cfg: dict | None = None):
     cfg = cfg or load_yaml("app.yaml")
-    backend = os.environ.get("TRUSTGATE_EMBEDDINGS") or ("hashing" if is_mock()
-                                                         else cfg["embeddings"]["backend"])
+    backend = os.environ.get("TRUSTGATE_EMBEDDINGS") or (
+        "hashing" if is_mock() else cfg["embeddings"]["backend"]
+    )
     if backend not in _EMBEDDERS:
-        _EMBEDDERS[backend] = (HashingEmbedder() if backend == "hashing" else
-                               SentenceTransformerEmbedder(cfg["embeddings"]["model"],
-                                                           cfg["embeddings"].get("query_prefix", "")))
+        _EMBEDDERS[backend] = (
+            HashingEmbedder()
+            if backend == "hashing"
+            else SentenceTransformerEmbedder(
+                cfg["embeddings"]["model"], cfg["embeddings"].get("query_prefix", "")
+            )
+        )
     return _EMBEDDERS[backend]
 
 
@@ -150,11 +225,13 @@ _FALLBACK_WARNED = False
 
 def _warn_numpy_fallback(err: BaseException) -> None:
     global _FALLBACK_WARNED
-    if not _FALLBACK_WARNED and not isinstance(err, ModuleNotFoundError):   # not installed: silent
+    if not _FALLBACK_WARNED and not isinstance(err, ModuleNotFoundError):  # not installed: silent
         _FALLBACK_WARNED = True
         logging.getLogger("trustgate.retrieval").warning(
             "FAISS unavailable (%s: %s); using exact numpy search instead (same results).",
-            type(err).__name__, str(err)[:160])
+            type(err).__name__,
+            str(err)[:160],
+        )
 
 
 class VectorStore:
@@ -198,8 +275,9 @@ def get_store(include_poisoned: bool = False) -> tuple[object, VectorStore]:
     if key in _STORES:
         return _STORES[key]
     chunks = load_corpus(include_poisoned, cfg)
-    digest = hashlib.sha256(("".join(c.chunk_id + c.render() for c in chunks) + embedder.name)
-                            .encode()).hexdigest()[:16]
+    digest = hashlib.sha256(
+        ("".join(c.chunk_id + c.render() for c in chunks) + embedder.name).encode()
+    ).hexdigest()[:16]
     cache = CACHE_DIR / "index" / f"{digest}.npy"
     if cache.exists():
         vectors = np.load(cache)

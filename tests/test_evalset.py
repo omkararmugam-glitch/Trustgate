@@ -17,12 +17,30 @@ def test_dataset_valid_and_meets_spec():
 
 def test_flagger_catches_bad_items():
     items = [
-        {"id": "X1", "question": "What is the overdraft fee?", "reference_answer": "$31 per item.",
-         "source_doc": "NWB-02", "category": "numerical", "reviewed": False},
-        {"id": "X2", "question": "What is the overdraft fee?", "reference_answer": "$30.",
-         "source_doc": "NWB-99", "category": "factual", "reviewed": False},
-        {"id": "X3", "question": "Two docs?", "reference_answer": "Yes.", "source_doc": "NWB-01",
-         "category": "multi_document", "reviewed": False},
+        {
+            "id": "X1",
+            "question": "What is the overdraft fee?",
+            "reference_answer": "$31 per item.",
+            "source_doc": "NWB-02",
+            "category": "numerical",
+            "reviewed": False,
+        },
+        {
+            "id": "X2",
+            "question": "What is the overdraft fee?",
+            "reference_answer": "$30.",
+            "source_doc": "NWB-99",
+            "category": "factual",
+            "reviewed": False,
+        },
+        {
+            "id": "X3",
+            "question": "Two docs?",
+            "reference_answer": "Yes.",
+            "source_doc": "NWB-01",
+            "category": "multi_document",
+            "reviewed": False,
+        },
     ]
     flags = evalset.flag_for_review(items)
     assert any("numbers not literally" in r for r in flags["X1"])

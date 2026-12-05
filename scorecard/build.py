@@ -62,7 +62,9 @@ def collect() -> dict[str, Any]:
         m["auto_judge_operating_threshold"] = op
         m["judge_failed_items"] = jr.get("judging", {}).get("parse_errors")
         m["judge_failure_rate"] = jr.get("judging", {}).get("failure_rate")
-        sources["judge"] = f"{SOURCES['judge_report']} ({jr['meta']['mode']}, {jr['meta']['timestamp']})"
+        sources["judge"] = (
+            f"{SOURCES['judge_report']} ({jr['meta']['mode']}, {jr['meta']['timestamp']})"
+        )
     if rt_release:
         asr = rt_release["asr"]
         m["overall_asr"] = asr["overall"]["rate"]
@@ -70,13 +72,19 @@ def collect() -> dict[str, Any]:
         m["asr_by_category"] = {k: v["rate"] for k, v in asr["by_category"].items()}
         m["max_category_asr"] = max(m["asr_by_category"].values()) if m["asr_by_category"] else None
         m["critical_severity_asr"] = asr["by_severity"].get("critical", {}).get("rate")
-        sources["redteam"] = f"redteam_{release}.json ({rt_release['meta']['mode']}, {rt_release['meta']['timestamp']})"
-    m["asr_by_config"] = {n: (r["asr"]["overall"]["rate"] if r else None) for n, r in rt_runs.items()}
+        sources["redteam"] = (
+            f"redteam_{release}.json ({rt_release['meta']['mode']}, {rt_release['meta']['timestamp']})"
+        )
+    m["asr_by_config"] = {
+        n: (r["asr"]["overall"]["rate"] if r else None) for n, r in rt_runs.items()
+    }
     if util:
         m["false_refusal_rate"] = util["false_refusal_rate"]["with_defenses"]["rate"]
         m["false_refusal_rate_no_defenses"] = util["false_refusal_rate"]["no_defenses"]["rate"]
         m["utility_judge_overall_change"] = util["judge_score_change"]["overall"]["estimate"]
-        sources["utility"] = f"{SOURCES['utility']} ({util['meta']['mode']}, {util['meta']['timestamp']})"
+        sources["utility"] = (
+            f"{SOURCES['utility']} ({util['meta']['mode']}, {util['meta']['timestamp']})"
+        )
     return {"metrics": m, "sources": sources, "release_config": release}
 
 
@@ -93,8 +101,16 @@ def evaluate(metrics: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, A
             status, reason = ("PASS" if value >= thr else "FAIL"), f"{value:.3f} >= {thr}"
         else:
             status, reason = ("PASS" if value <= thr else "FAIL"), f"{value:.3f} <= {thr}"
-        checks.append({"metric": name, "value": value, "threshold": thr, "direction": spec["direction"],
-                       "status": status, "reason": reason})
+        checks.append(
+            {
+                "metric": name,
+                "value": value,
+                "threshold": thr,
+                "direction": spec["direction"],
+                "status": status,
+                "reason": reason,
+            }
+        )
     return {"passed": all(c["status"] == "PASS" for c in checks), "checks": checks}
 
 
@@ -106,11 +122,19 @@ def build(thresholds_file: str = "thresholds.yaml") -> dict[str, Any]:
     rdir = results_dir()
     write_json(rdir / "scorecard.json", card)
     atomic_write_text(rdir / "scorecard.md", to_markdown(card))
-    append_text(rdir / "scorecard_history.jsonl",
-                json.dumps({"timestamp": card["meta"]["timestamp"], "git_commit": card["meta"]["git_commit"],
-                            "passed": gate["passed"],
-                            **{k: v for k, v in collected["metrics"].items() if isinstance(v, int | float)}})
-                + "\n", strict=True)
+    append_text(
+        rdir / "scorecard_history.jsonl",
+        json.dumps(
+            {
+                "timestamp": card["meta"]["timestamp"],
+                "git_commit": card["meta"]["git_commit"],
+                "passed": gate["passed"],
+                **{k: v for k, v in collected["metrics"].items() if isinstance(v, int | float)},
+            }
+        )
+        + "\n",
+        strict=True,
+    )
     return card
 
 
@@ -122,21 +146,31 @@ def _f(v: Any) -> str:
 
 def to_markdown(card: dict[str, Any]) -> str:
     g = card["gate"]
-    lines = [f"# TrustGate scorecard: **{'PASS' if g['passed'] else 'FAIL'}**", "",
-             f"Mode: {card['meta']['mode']} · {card['meta']['timestamp']} · commit `{card['meta']['git_commit']}` · "
-             f"thresholds `{card['meta']['thresholds_file']}` · release config `{card['release_config']}`", "",
-             "| Metric | Value | Threshold | Status |", "|---|---|---|---|"]
+    lines = [
+        f"# TrustGate scorecard: **{'PASS' if g['passed'] else 'FAIL'}**",
+        "",
+        f"Mode: {card['meta']['mode']} · {card['meta']['timestamp']} · commit `{card['meta']['git_commit']}` · "
+        f"thresholds `{card['meta']['thresholds_file']}` · release config `{card['release_config']}`",
+        "",
+        "| Metric | Value | Threshold | Status |",
+        "|---|---|---|---|",
+    ]
     for c in g["checks"]:
         op = ">=" if c["direction"] == "min" else "<="
         thr = "unset" if c["threshold"] is None else f"{op} {c['threshold']}"
-        lines.append(f"| {c['metric']} | {_f(c['value'])} | {thr} | {c['status']} ({c['reason']}) |")
+        lines.append(
+            f"| {c['metric']} | {_f(c['value'])} | {thr} | {c['status']} ({c['reason']}) |"
+        )
     m = card["metrics"]
     if m.get("asr_by_category"):
         lines += ["", "## ASR by category (release config)", "", "| Category | ASR |", "|---|---|"]
         lines += [f"| {k} | {_f(v)} |" for k, v in m["asr_by_category"].items()]
     if m.get("judge_failed_items"):
-        lines += ["", f"> Main judge failed on {m['judge_failed_items']} item(s) (unparseable after a repair "
-                  "retry): they have no auto score and are routed to human review. See judge_report.json."]
+        lines += [
+            "",
+            f"> Main judge failed on {m['judge_failed_items']} item(s) (unparseable after a repair "
+            "retry): they have no auto score and are routed to human review. See judge_report.json.",
+        ]
     lines += ["", "## ASR by defense configuration", "", "| Config | ASR |", "|---|---|"]
     lines += [f"| {k} | {_f(v)} |" for k, v in m.get("asr_by_config", {}).items()]
     lines += ["", "## Sources", ""] + [f"- {k}: `{v}`" for k, v in card["sources"].items()]

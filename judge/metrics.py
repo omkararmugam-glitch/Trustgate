@@ -14,8 +14,14 @@ LABELS = [1, 2, 3, 4, 5]
 
 
 def _pairs(a: Sequence[float | None], b: Sequence[float | None]) -> tuple[np.ndarray, np.ndarray]:
-    keep = [(x, y) for x, y in zip(a, b, strict=True) if x is not None and y is not None
-            and not (isinstance(x, float) and math.isnan(x)) and not (isinstance(y, float) and math.isnan(y))]
+    keep = [
+        (x, y)
+        for x, y in zip(a, b, strict=True)
+        if x is not None
+        and y is not None
+        and not (isinstance(x, float) and math.isnan(x))
+        and not (isinstance(y, float) and math.isnan(y))
+    ]
     if not keep:
         return np.array([]), np.array([])
     xa, xb = zip(*keep, strict=True)
@@ -57,8 +63,14 @@ def exact_agreement(a: Sequence[float], b: Sequence[float]) -> float:
     return float(np.mean(np.rint(x) == np.rint(y))) if len(x) else float("nan")
 
 
-def bootstrap_ci(fn: Callable[[np.ndarray, np.ndarray], float], a: Sequence[float], b: Sequence[float],
-                 n_boot: int = 2000, alpha: float = 0.05, seed: int = 0) -> dict[str, float]:
+def bootstrap_ci(
+    fn: Callable[[np.ndarray, np.ndarray], float],
+    a: Sequence[float],
+    b: Sequence[float],
+    n_boot: int = 2000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> dict[str, float]:
     """Percentile bootstrap over paired items. Returns point estimate and CI."""
     x, y = _pairs(a, b)
     n = len(x)
@@ -74,12 +86,17 @@ def bootstrap_ci(fn: Callable[[np.ndarray, np.ndarray], float], a: Sequence[floa
     stats_arr = stats_arr[~np.isnan(stats_arr)]
     if not len(stats_arr):
         return {"estimate": point, "ci_low": float("nan"), "ci_high": float("nan"), "n": n}
-    return {"estimate": point, "ci_low": float(np.percentile(stats_arr, 100 * alpha / 2)),
-            "ci_high": float(np.percentile(stats_arr, 100 * (1 - alpha / 2))), "n": n}
+    return {
+        "estimate": point,
+        "ci_low": float(np.percentile(stats_arr, 100 * alpha / 2)),
+        "ci_high": float(np.percentile(stats_arr, 100 * (1 - alpha / 2))),
+        "n": n,
+    }
 
 
-def agreement(a: Sequence[float | None], b: Sequence[float | None], n_boot: int = 2000,
-              seed: int = 0) -> dict[str, Any]:
+def agreement(
+    a: Sequence[float | None], b: Sequence[float | None], n_boot: int = 2000, seed: int = 0
+) -> dict[str, Any]:
     """Weighted kappa, Spearman, MAE and exact agreement, each with a 95% bootstrap CI."""
     return {
         "weighted_kappa": bootstrap_ci(weighted_kappa, a, b, n_boot, seed=seed),
@@ -89,8 +106,9 @@ def agreement(a: Sequence[float | None], b: Sequence[float | None], n_boot: int 
     }
 
 
-def paired_effect(before: Sequence[float], after: Sequence[float], n_boot: int = 2000,
-                  seed: int = 0) -> dict[str, float]:
+def paired_effect(
+    before: Sequence[float], after: Sequence[float], n_boot: int = 2000, seed: int = 0
+) -> dict[str, float]:
     """Mean paired difference (after - before) with CI, plus Cohen's d_z."""
     x, y = _pairs(before, after)
     diff = y - x

@@ -23,11 +23,14 @@ def _with_scope(monkeypatch, scope):
         if name == "judge.yaml":
             cfg["second_judge"] = {"scope": scope}
         return cfg
+
     monkeypatch.setattr(E, "load_yaml", fake)
 
 
 def _calls(est, phase, role):
-    return sum(r["calls"] for r in est["rows"] if r["phase"].startswith(phase) and r["role"] == role)
+    return sum(
+        r["calls"] for r in est["rows"] if r["phase"].startswith(phase) and r["role"] == role
+    )
 
 
 def test_estimate_reflects_labeled_subset_scope(monkeypatch):
@@ -54,6 +57,7 @@ def test_estimate_scope_all_costs_more_second_judge_calls(monkeypatch):
 
     def groq_calls(est):
         return next(p["calls"] for p in est["providers"] if p["provider"] == "groq")
+
     assert groq_calls(subset) < groq_calls(full)
 
 
@@ -67,7 +71,11 @@ def test_estimate_prints_days_per_provider(monkeypatch):
     groq = providers["groq"]
     assert groq["days"] and groq["days"] >= 1 and f"{groq['days']} day(s)" in text
     buckets = {b["bucket"] for b in est["budgets"]}
-    assert {"groq|openai/gpt-oss-120b", "groq|qwen/qwen3.8-27b", "groq|openai/gpt-oss-20b"} <= buckets
+    assert {
+        "groq|openai/gpt-oss-120b",
+        "groq|qwen/qwen3.8-27b",
+        "groq|openai/gpt-oss-20b",
+    } <= buckets
 
 
 def test_estimate_marks_provider_without_daily_limit(monkeypatch):
@@ -90,15 +98,23 @@ def fake_env(tmp_path, monkeypatch):
         real = L.LLMClient
 
         def factory(*a, **k):
-            return real(mock=False, config=config(), cache_dir=tmp_path, sleep=lambda s: None,
-                        http_transport=httpx.MockTransport(handler))
+            return real(
+                mock=False,
+                config=config(),
+                cache_dir=tmp_path,
+                sleep=lambda s: None,
+                http_transport=httpx.MockTransport(handler),
+            )
+
         monkeypatch.setattr(L, "LLMClient", factory)
+
     return install
 
 
 def _route(alpha, beta):
     def handler(request):
         return (alpha if request.url.host == "alpha.test" else beta)(request)
+
     return Server(handler)
 
 
@@ -111,10 +127,14 @@ def _run_cli(monkeypatch, *args):
     return exc.value.code
 
 
-def test_smoke_reports_402_and_auth_error_without_keys(fake_env, monkeypatch, capsys, caplog, tmp_path):
+def test_smoke_reports_402_and_auth_error_without_keys(
+    fake_env, monkeypatch, capsys, caplog, tmp_path
+):
     caplog.set_level(logging.DEBUG)
     pay = httpx.Response(402, json={"error": {"message": f"Payment required for key {KEY_A}"}})
-    auth = httpx.Response(401, json={"error": {"message": f"Invalid API Key {KEY_B} Bearer {KEY_B}"}})
+    auth = httpx.Response(
+        401, json={"error": {"message": f"Invalid API Key {KEY_B} Bearer {KEY_B}"}}
+    )
     fake_env(_route(lambda r: pay, lambda r: auth))
     assert _run_cli(monkeypatch) == 1
     out = capsys.readouterr()
@@ -131,8 +151,11 @@ def test_smoke_reports_402_and_auth_error_without_keys(fake_env, monkeypatch, ca
 
 
 def test_smoke_ok_and_429(fake_env, monkeypatch, capsys):
-    limited = httpx.Response(429, headers={"retry-after": "3"},
-                             json={"error": {"message": f"Rate limit reached: requests per day {KEY_B}"}})
+    limited = httpx.Response(
+        429,
+        headers={"retry-after": "3"},
+        json={"error": {"message": f"Rate limit reached: requests per day {KEY_B}"}},
+    )
     fake_env(_route(lambda r: ok("OK"), lambda r: limited))
     assert _run_cli(monkeypatch) == 1
     out = capsys.readouterr().out

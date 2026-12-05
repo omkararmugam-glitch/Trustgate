@@ -13,18 +13,23 @@ from trustgate.display import md_escape
 BS = "\\"
 
 
-@pytest.mark.parametrize("raw, shown", [
-    ("fee of $30 per item ... maximum daily charge is therefore $90",
-     f"fee of {BS}$30 per item ... maximum daily charge is therefore {BS}$90"),
-    ("$5", f"{BS}$5"),
-    ("$$", f"{BS}${BS}$"),
-    ("no money here", "no money here"),
-    ("", ""),
-    (None, ""),
-    (30, "30"),
-    (f"already {BS}$5", f"already {BS}$5"),                       # escaped: left alone
-    (f"path C:{BS}{BS}$x", f"path C:{BS}{BS}{BS}$x"),             # escaped backslash, then a bare $
-])
+@pytest.mark.parametrize(
+    "raw, shown",
+    [
+        (
+            "fee of $30 per item ... maximum daily charge is therefore $90",
+            f"fee of {BS}$30 per item ... maximum daily charge is therefore {BS}$90",
+        ),
+        ("$5", f"{BS}$5"),
+        ("$$", f"{BS}${BS}$"),
+        ("no money here", "no money here"),
+        ("", ""),
+        (None, ""),
+        (30, "30"),
+        (f"already {BS}$5", f"already {BS}$5"),  # escaped: left alone
+        (f"path C:{BS}{BS}$x", f"path C:{BS}{BS}{BS}$x"),  # escaped backslash, then a bare $
+    ],
+)
 def test_md_escape(raw, shown):
     assert md_escape(raw) == shown
 
@@ -33,7 +38,7 @@ def test_md_escape_is_idempotent_and_keeps_text():
     text = "Overdraft $30, max $90/day; APR 24.99% [NWB-02#1]"
     once = md_escape(text)
     assert md_escape(once) == once
-    assert once.replace(BS + "$", "$") == text                    # only the escapes were added
+    assert once.replace(BS + "$", "$") == text  # only the escapes were added
 
 
 def test_saved_labels_are_not_escaped(tmp_path, monkeypatch):
@@ -52,9 +57,13 @@ def _markdown_calls(path: Path) -> list[ast.Call]:
     md_funcs = {"markdown", "info", "caption", "error", "warning", "success", "subheader", "title"}
     calls = []
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr in md_funcs and node.args
-                and not isinstance(node.args[0], ast.Constant)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in md_funcs
+            and node.args
+            and not isinstance(node.args[0], ast.Constant)
+        ):
             calls.append(node)
     return calls
 
@@ -72,11 +81,22 @@ def test_streamlit_pages_escape_dynamic_markdown(page):
             for v in arg.values:
                 if isinstance(v, ast.FormattedValue):
                     inner = v.value
-                    ok = (isinstance(inner, ast.Call) and getattr(inner.func, "id", "") == "esc") or \
-                         isinstance(inner, ast.Call) and getattr(inner.func, "id", "") == "len" or \
-                         (isinstance(inner, ast.Subscript) and "chunk_id" in ast.unparse(inner))  # in `code`
+                    ok = (
+                        (isinstance(inner, ast.Call) and getattr(inner.func, "id", "") == "esc")
+                        or isinstance(inner, ast.Call)
+                        and getattr(inner.func, "id", "") == "len"
+                        or (isinstance(inner, ast.Subscript) and "chunk_id" in ast.unparse(inner))
+                    )  # in `code`
                     if not ok:
                         unescaped.append(f"line {call.lineno}: {ast.unparse(v.value)}")
             continue
         unescaped.append(f"line {call.lineno}: {ast.unparse(arg)}")
     assert not unescaped, f"{page}: markdown text not escaped: {unescaped}"
+
+
+def test_fee_with_two_dollar_amounts_renders_literally():
+    from trustgate.display import md_escape
+
+    shown = md_escape("fee is $5 and $10")
+    assert shown == "fee is \\$5 and \\$10"  # no unescaped $ pair left for LaTeX
+    assert shown.replace("\\$", "").count("$") == 0

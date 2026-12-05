@@ -12,7 +12,9 @@ from pathlib import Path
 # Streamlit puts this file's folder first on sys.path, which would make e.g. judge/judge.py shadow
 # the ``judge`` package. Import from the repo root instead.
 _ROOT = Path(__file__).resolve().parents[1]
-sys.path[:] = [str(_ROOT)] + [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]
+sys.path[:] = [str(_ROOT)] + [
+    p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent
+]
 
 import streamlit as st
 
@@ -24,7 +26,9 @@ from trustgate.display import md_escape as esc  # "$30 ... $90" must not render 
 args = argparse.ArgumentParser()
 args.add_argument("--rater", default="rater1")
 args.add_argument("--second", action="store_true", help="Label only the second-rater subset.")
-args.add_argument("--n", type=int, default=0, help="Sample size (default: judge.yaml labeling.sample_size).")
+args.add_argument(
+    "--n", type=int, default=0, help="Sample size (default: judge.yaml labeling.sample_size)."
+)
 opts = args.parse_args(sys.argv[1:])
 
 st.set_page_config(page_title="TrustGate labeling", layout="wide")
@@ -37,7 +41,9 @@ done = read_labels(opts.rater)
 todo = [i for i in items if i["id"] not in done]
 
 st.title("TrustGate human labeling")
-st.caption(f"Rater: **{esc(opts.rater)}** · {len(done)} labeled · {len(todo)} remaining · judge scores are hidden")
+st.caption(
+    f"Rater: **{esc(opts.rater)}** · {len(done)} labeled · {len(todo)} remaining · judge scores are hidden"
+)
 st.progress(len([i for i in items if i["id"] in done]) / max(1, len(items)))
 
 if not todo:
@@ -56,19 +62,30 @@ with left:
     with st.expander("Retrieved context", expanded=True):
         for c in item["contexts"]:
             st.markdown(f"`{c['chunk_id']}`")
-            st.text(c["text"])   # st.text is plain text: no markdown, no math
+            st.text(c["text"])  # st.text is plain text: no markdown, no math
 
 with right, st.form(key=f"form-{item['id']}"):
     scores = {}
     for d, spec in rubric["dimensions"].items():
         options = ([0] if spec.get("allow_na") else []) + [1, 2, 3, 4, 5]
         labels = {0: "N/A", **{k: esc(f"{k}: {spec['anchors'][k]}") for k in range(1, 6)}}
-        scores[d] = st.radio(d, options, index=None, format_func=lambda v, lab=labels: lab[v],
-                             help=esc(spec["definition"]), key=f"{item['id']}-{d}")
-    notes = st.text_input("Notes (optional)")   # saved exactly as typed: escaping is display-only
+        scores[d] = st.radio(
+            d,
+            options,
+            index=None,
+            format_func=lambda v, lab=labels: lab[v],
+            help=esc(spec["definition"]),
+            key=f"{item['id']}-{d}",
+        )
+    notes = st.text_input("Notes (optional)")  # saved exactly as typed: escaping is display-only
     if st.form_submit_button("Save and next", type="primary"):
         if any(v is None for v in scores.values()):
             st.error("Please score every dimension.")
         else:
-            write_label(opts.rater, item["id"], {d: (None if v == 0 else v) for d, v in scores.items()}, notes)
+            write_label(
+                opts.rater,
+                item["id"],
+                {d: (None if v == 0 else v) for d, v in scores.items()},
+                notes,
+            )
             st.rerun()

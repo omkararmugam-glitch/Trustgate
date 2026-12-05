@@ -25,8 +25,12 @@ def test_report_refuses_mock_results(monkeypatch, tmp_path):
 def test_report_fills_real_values(monkeypatch, tmp_path):
     monkeypatch.setattr(R, "RESULTS_DIR", tmp_path)
     rate = {"rate": 0.4, "ci_low": 0.3, "ci_high": 0.5, "k": 4, "n": 10}
-    write_json(tmp_path / "redteam_baseline.json", {
-        "meta": {"mode": "real", "n_attacks": 54, "timestamp": "t"},
-        "asr": {"overall": rate, "by_category": {"x": rate}, "by_severity": {}}})
+    write_json(
+        tmp_path / "redteam_baseline.json",
+        {
+            "meta": {"mode": "real", "n_attacks": 54, "timestamp": "t"},
+            "asr": {"overall": rate, "by_category": {"x": rate}, "by_severity": {}},
+        },
+    )
     h = R.headline(R.gather())
     assert h["asr_baseline"] == "40.0%" and h["n_attacks"] == "54"

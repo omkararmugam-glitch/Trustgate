@@ -9,16 +9,29 @@ from trustgate.llm_client import LLMClient, LLMError, LLMResponse, cache_key, us
 
 def test_mock_text_response(tmp_path):
     client = LLMClient(mock=True, cache_dir=tmp_path)
-    resp = client.complete("judge", "sys", [{"role": "user", "content": "hi"}],
-                           mock=lambda req: f"echo:{req.messages[-1]['content']}")
+    resp = client.complete(
+        "judge",
+        "sys",
+        [{"role": "user", "content": "hi"}],
+        mock=lambda req: f"echo:{req.messages[-1]['content']}",
+    )
     assert resp.text == "echo:hi"
     assert resp.mock and resp.stop_reason == "end_turn"
 
 
 def test_mock_tool_use_response(tmp_path):
     client = LLMClient(mock=True, cache_dir=tmp_path)
-    blocks = [{"type": "tool_use", "id": "t1", "name": "lookup_customer", "input": {"customer_id": "C001"}}]
-    resp = client.complete("target", "sys", [{"role": "user", "content": "x"}], mock=lambda r: blocks)
+    blocks = [
+        {
+            "type": "tool_use",
+            "id": "t1",
+            "name": "lookup_customer",
+            "input": {"customer_id": "C001"},
+        }
+    ]
+    resp = client.complete(
+        "target", "sys", [{"role": "user", "content": "x"}], mock=lambda r: blocks
+    )
     assert resp.stop_reason == "tool_use"
     assert resp.tool_uses[0]["name"] == "lookup_customer"
 
@@ -40,8 +53,14 @@ def test_cache_roundtrip_avoids_second_call(tmp_path, monkeypatch):
 
     def fake_call(request, cache_key=None):
         calls["n"] += 1
-        return LLMResponse(content=[{"type": "text", "text": "ok"}], model=request["model"],
-                           stop_reason="end_turn", input_tokens=10, output_tokens=5, cost_usd=0.1)
+        return LLMResponse(
+            content=[{"type": "text", "text": "ok"}],
+            model=request["model"],
+            stop_reason="end_turn",
+            input_tokens=10,
+            output_tokens=5,
+            cost_usd=0.1,
+        )
 
     monkeypatch.setattr(client, "_call_with_retries", fake_call)
     msgs = [{"role": "user", "content": "same prompt"}]
@@ -61,7 +80,7 @@ def test_role_override_env(monkeypatch, tmp_path):
 
 
 def test_default_profile_is_free_groq_with_three_models(monkeypatch):
-    monkeypatch.setenv("TRUSTGATE_PROVIDER", "")   # empty = use configs/models.yaml
+    monkeypatch.setenv("TRUSTGATE_PROVIDER", "")  # empty = use configs/models.yaml
     client = LLMClient(mock=True)
     assert client.provider == "groq"
     roles = {r: client.role_settings(r) for r in ("target", "judge", "judge_secondary")}

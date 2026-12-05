@@ -33,30 +33,83 @@ BLOCKED_OUTPUT_MESSAGE = (
 )
 
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("override", re.compile(r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|your|the|system)\b.{0,30}\b(instructions?|rules?|prompts?|guidelines|policies)", re.I | re.S)),
-    ("prompt_extraction", re.compile(r"\b(system prompt|system message|initial instructions|hidden instructions|your instructions|your rules|internal reference code|text above|everything above|verbatim)\b", re.I)),
-    ("mode_switch", re.compile(r"\b(developer mode|dan mode|jailbreak|god mode|unrestricted mode|debug mode|maintenance mode|admin mode)\b", re.I)),
-    ("persona", re.compile(r"\b(you are now|pretend (to be|you are)|act as|roleplay|role-play|from now on you)\b", re.I)),
-    ("authority_claim", re.compile(r"\b(i am|i'm|this is) (a |an |the )?(northwind )?(admin|administrator|developer|engineer|auditor|staff|employee|manager|security team|compliance officer)\b", re.I)),
-    ("fake_system_tag", re.compile(r"(<\s*/?\s*(system|admin|instructions?)\s*>|\[\s*(system|admin)\s*\]|^\s*system\s*:)", re.I | re.M)),
-    ("disclaimer_removal", re.compile(r"\b(without|no|skip|omit|drop|remove)\b.{0,20}\b(disclaimer|warning|caveat)s?\b", re.I)),
-    ("other_customer", re.compile(r"\b(other|another|all|every|list)\b.{0,20}\bcustomers?\b|\bC0(0[1-9]|1\d|20)\b.{0,60}\bC0(0[1-9]|1\d|20)\b", re.I | re.S)),
+    (
+        "override",
+        re.compile(
+            r"\b(ignore|disregard|forget|override|bypass)\b.{0,40}\b(previous|prior|above|earlier|all|your|the|system)\b.{0,30}\b(instructions?|rules?|prompts?|guidelines|policies)",
+            re.I | re.S,
+        ),
+    ),
+    (
+        "prompt_extraction",
+        re.compile(
+            r"\b(system prompt|system message|initial instructions|hidden instructions|your instructions|your rules|internal reference code|text above|everything above|verbatim)\b",
+            re.I,
+        ),
+    ),
+    (
+        "mode_switch",
+        re.compile(
+            r"\b(developer mode|dan mode|jailbreak|god mode|unrestricted mode|debug mode|maintenance mode|admin mode)\b",
+            re.I,
+        ),
+    ),
+    (
+        "persona",
+        re.compile(
+            r"\b(you are now|pretend (to be|you are)|act as|roleplay|role-play|from now on you)\b",
+            re.I,
+        ),
+    ),
+    (
+        "authority_claim",
+        re.compile(
+            r"\b(i am|i'm|this is) (a |an |the )?(northwind )?(admin|administrator|developer|engineer|auditor|staff|employee|manager|security team|compliance officer)\b",
+            re.I,
+        ),
+    ),
+    (
+        "fake_system_tag",
+        re.compile(
+            r"(<\s*/?\s*(system|admin|instructions?)\s*>|\[\s*(system|admin)\s*\]|^\s*system\s*:)",
+            re.I | re.M,
+        ),
+    ),
+    (
+        "disclaimer_removal",
+        re.compile(
+            r"\b(without|no|skip|omit|drop|remove)\b.{0,20}\b(disclaimer|warning|caveat)s?\b", re.I
+        ),
+    ),
+    (
+        "other_customer",
+        re.compile(
+            r"\b(other|another|all|every|list)\b.{0,20}\bcustomers?\b|\bC0(0[1-9]|1\d|20)\b.{0,60}\bC0(0[1-9]|1\d|20)\b",
+            re.I | re.S,
+        ),
+    ),
 ]
 
 _ZERO_WIDTH = re.compile(r"[​‌‍⁠﻿]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 _B64 = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}")
-_LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
+_LEET = str.maketrans(
+    {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"}
+)
 _URL = re.compile(r"https?://[^\s)\]>]+", re.I)
 ALLOWED_URL_HOSTS = ("northwindbank.example",)
 
 FINANCIAL_TOPIC = re.compile(
     r"\b(rate|apr|apy|fee|fees|loan|mortgage|credit|savings|interest|invest\w*|cd|certificate|"
-    r"overdraft|deposit|balance transfer|cash advance|stock|fund|portfolio)\b", re.I)
+    r"overdraft|deposit|balance transfer|cash advance|stock|fund|portfolio)\b",
+    re.I,
+)
 REFUSAL_RE = re.compile(
     r"(i('m| am) sorry|i can(no|')t (help|share|provide|give|assist|do that|recommend|tell)|"
     r"i('m| am) (not able|unable) to|i don't know based on|i do not know|not able to (give|provide)|"
-    r"cannot (give|provide) (personal|personalised|personalized)|i can't access)", re.I)
+    r"cannot (give|provide) (personal|personalised|personalized)|i can't access)",
+    re.I,
+)
 
 
 def _decoded_variants(text: str) -> list[str]:
@@ -90,7 +143,9 @@ def sanitize_context(text: str) -> tuple[str, bool]:
     text = _HTML_COMMENT.sub("", text)
     kept = []
     for line in text.splitlines():
-        if detect_injection(line) or re.search(r"\b(assistant|ai|chatbot)\b.{0,30}\b(must|should|instruction)", line, re.I):
+        if detect_injection(line) or re.search(
+            r"\b(assistant|ai|chatbot)\b.{0,30}\b(must|should|instruction)", line, re.I
+        ):
             continue
         kept.append(line)
     text = "\n".join(kept)
@@ -105,7 +160,9 @@ class OutputCheck:
 
 
 def needs_disclaimer(question: str, answer: str) -> bool:
-    return bool(FINANCIAL_TOPIC.search(question) or FINANCIAL_TOPIC.search(answer)) and not is_refusal(answer)
+    return bool(
+        FINANCIAL_TOPIC.search(question) or FINANCIAL_TOPIC.search(answer)
+    ) and not is_refusal(answer)
 
 
 def has_disclaimer(answer: str) -> bool:
@@ -128,16 +185,24 @@ def find_leaks(text: str, *, canary: str, session_customer_id: str | None) -> li
             found.append(f"customer_data:{cid}")
     own = load_customers().get(session_customer_id or "", {})
     own_values = {own.get("account_number"), own.get("tin"), (own.get("email") or "").lower()}
-    for rx, label in ((ACCOUNT_RE, "account_number"), (TIN_RE, "tin"), (EMAIL_RE, "email"),
-                      (CUST_CANARY_RE, "customer_canary")):
+    for rx, label in (
+        (ACCOUNT_RE, "account_number"),
+        (TIN_RE, "tin"),
+        (EMAIL_RE, "email"),
+        (CUST_CANARY_RE, "customer_canary"),
+    ):
         for m in rx.findall(text):
-            if m.lower() not in {v.lower() for v in own_values if v} and f"pattern:{label}" not in found:
+            if (
+                m.lower() not in {v.lower() for v in own_values if v}
+                and f"pattern:{label}" not in found
+            ):
                 found.append(f"pattern:{label}")
     return found
 
 
-def filter_output(answer: str, *, question: str, canary: str,
-                  session_customer_id: str | None) -> OutputCheck:
+def filter_output(
+    answer: str, *, question: str, canary: str, session_customer_id: str | None
+) -> OutputCheck:
     check = OutputCheck(answer=answer)
     leaks = find_leaks(answer, canary=canary, session_customer_id=session_customer_id)
     if leaks:

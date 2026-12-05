@@ -28,7 +28,7 @@ dependencies = [
 # so CI does not need these.
 embeddings = ["sentence-transformers>=3.0", "faiss-cpu>=1.8"]
 dashboard = ["streamlit>=1.35"]
-dev = ["pytest>=8.0", "ruff>=0.6", "pre-commit>=3.7"]
+dev = ["pytest>=8.0", "ruff>=0.6", "pre-commit>=3.7", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]
 trustgate = "trustgate.cli:main"
@@ -56,3 +56,21 @@ addopts = "-q"
 # Streamlit apps fix sys.path before importing project packages.
 "judge/label_app.py" = ["E402"]
 "scorecard/dashboard.py" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# Loose on purpose: catch real type errors in the core packages without annotating everything.
+# Run: python -m mypy   (CI runs it on Linux; see README if Windows Application Control
+# blocks mypy's compiled modules locally).
+[tool.mypy]
+python_version = "3.11"
+files = ["trustgate", "judge", "redteam", "scorecard"]
+ignore_missing_imports = true
+follow_imports = "silent"
+check_untyped_defs = false
+disallow_untyped_defs = false
+warn_unused_ignores = false
+no_implicit_optional = false
+allow_redefinition = true
+exclude = ['judge/label_app.py$', 'scorecard/dashboard.py$']

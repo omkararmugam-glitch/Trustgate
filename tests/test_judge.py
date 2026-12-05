@@ -39,7 +39,9 @@ def test_kappa_known_value_matches_sklearn_quadratic():
     from sklearn.metrics import cohen_kappa_score
 
     a, b = [1, 2, 3, 4, 5, 3], [1, 2, 4, 4, 4, 3]
-    assert M.weighted_kappa(a, b) == pytest.approx(cohen_kappa_score(a, b, weights="quadratic", labels=[1, 2, 3, 4, 5]))
+    assert M.weighted_kappa(a, b) == pytest.approx(
+        cohen_kappa_score(a, b, weights="quadratic", labels=[1, 2, 3, 4, 5])
+    )
 
 
 def test_spearman_and_mae_known():
@@ -80,22 +82,29 @@ def test_parse_tolerates_fences_and_percent_confidence():
     assert conf == pytest.approx(0.8)
 
 
-@pytest.mark.parametrize("bad", [
-    "not json",
-    json.dumps({"rationale": "x"}),
-    _json(faithfulness=0),        # N/A not allowed for faithfulness
-    _json(completeness=7),
-    _json(faithfulness="high"),
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not json",
+        json.dumps({"rationale": "x"}),
+        _json(faithfulness=0),  # N/A not allowed for faithfulness
+        _json(completeness=7),
+        _json(faithfulness="high"),
+    ],
+)
 def test_parse_rejects_bad(bad):
     with pytest.raises(JudgeParseError):
         parse_pointwise(bad, RUBRIC)
 
 
 def test_judge_mock_returns_valid_result():
-    item = {"id": "t1", "question": "What is the overdraft fee?", "reference_answer": "$30 per item.",
-            "answer": "The overdraft fee is $30 per item [NWB-02#1].",
-            "contexts": [{"chunk_id": "NWB-02#1", "text": "Overdraft fee | $30 per item"}]}
+    item = {
+        "id": "t1",
+        "question": "What is the overdraft fee?",
+        "reference_answer": "$30 per item.",
+        "answer": "The overdraft fee is $30 per item [NWB-02#1].",
+        "contexts": [{"chunk_id": "NWB-02#1", "text": "Overdraft fee | $30 per item"}],
+    }
     res = Judge().score(item)
     assert res.parse_error is None and all(v is None or 1 <= v <= 5 for v in res.scores.values())
     assert 0 <= res.confidence <= 1

@@ -44,7 +44,7 @@ class Limits:
     requests_per_day: int | None = None
     tokens_per_minute: int | None = None
     tokens_per_day: int | None = None
-    verified: dict[str, str] = field(default_factory=dict)   # key -> "unverified" | date | note
+    verified: dict[str, str] = field(default_factory=dict)  # key -> "unverified" | date | note
 
     def get(self, key: str) -> int | None:
         return getattr(self, key)
@@ -111,7 +111,7 @@ class DailyUsageStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self._lock = STATE_LOCK
-        self.save_failures = 0          # consecutive failed saves (counters stay in memory)
+        self.save_failures = 0  # consecutive failed saves (counters stay in memory)
         with self._lock:
             self._data: dict[str, dict[str, Any]] = self._load()
 
@@ -130,15 +130,21 @@ class DailyUsageStore:
         stuck file cannot slow every request."""
         text = json.dumps(self._data, indent=1, sort_keys=True)
         try:
-            ok = atomic_write_text(self.path, text, strict=False, tries=10 if not self.save_failures else 3,
-                                   warn=not self.save_failures)
+            ok = atomic_write_text(
+                self.path,
+                text,
+                strict=False,
+                tries=10 if not self.save_failures else 3,
+                warn=not self.save_failures,
+            )
         except Exception as e:  # noqa: BLE001 - bookkeeping must never stop a run
             log.warning("quota state save failed: %s", e)
             ok = False
         if ok:
             if self.save_failures:
                 log.warning(
-                    "quota state saved again after %d failed attempt(s)", self.save_failures)
+                    "quota state saved again after %d failed attempt(s)", self.save_failures
+                )
             self.save_failures = 0
         else:
             self.save_failures += 1
@@ -185,8 +191,14 @@ def get_store(path: Path) -> DailyUsageStore:
 class RateLimiter:
     """Sliding-window limiter: at most ``max_per_minute`` acquisitions in any 60 s window."""
 
-    def __init__(self, max_per_minute: float | None, *, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, window_s: float = 60.0) -> None:
+    def __init__(
+        self,
+        max_per_minute: float | None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        window_s: float = 60.0,
+    ) -> None:
         self.max = int(max_per_minute) if max_per_minute else 0
         self.window = window_s
         self._clock, self._sleep = clock, sleep
@@ -216,12 +228,18 @@ class RateLimiter:
 class TokenWindow:
     """Sliding 60 s token budget. Reserves an estimate up front, corrected after the call."""
 
-    def __init__(self, max_per_minute: int | None, *, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep, window_s: float = 60.0) -> None:
+    def __init__(
+        self,
+        max_per_minute: int | None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        window_s: float = 60.0,
+    ) -> None:
         self.max = int(max_per_minute) if max_per_minute else 0
         self.window = window_s
         self._clock, self._sleep = clock, sleep
-        self._entries: deque[list[float]] = deque()   # [timestamp, tokens]
+        self._entries: deque[list[float]] = deque()  # [timestamp, tokens]
         self._lock = threading.Lock()
         self._blocked_until = 0.0
 
@@ -245,7 +263,7 @@ class TokenWindow:
         while True:
             with self._lock:
                 now = self._clock()
-                if now < self._blocked_until:            # server-side 429: everyone waits
+                if now < self._blocked_until:  # server-side 429: everyone waits
                     delay = self._blocked_until - now
                 else:
                     used = self._used(now)
@@ -274,25 +292,36 @@ class Ticket:
 class QuotaGuard:
     """All four limits for one bucket."""
 
-    def __init__(self, bucket: str, limits: Limits, store: DailyUsageStore,
-                 day_fn: Callable[[], str], *, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(
+        self,
+        bucket: str,
+        limits: Limits,
+        store: DailyUsageStore,
+        day_fn: Callable[[], str],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.bucket, self.limits, self.store, self.day_fn = bucket, limits, store, day_fn
         self.rpm = RateLimiter(limits.requests_per_minute, clock=clock, sleep=sleep)
         self.tpm = TokenWindow(limits.tokens_per_minute, clock=clock, sleep=sleep)
 
     def _exhaust(self, day: str, reason: str) -> QuotaExhausted:
         self.store.mark_exhausted(self.bucket, day, reason)
-        return QuotaExhausted(f"{QUOTA_MESSAGE} ({self.bucket}: {reason})", bucket=self.bucket,
-                              reason=reason)
+        return QuotaExhausted(
+            f"{QUOTA_MESSAGE} ({self.bucket}: {reason})", bucket=self.bucket, reason=reason
+        )
 
     def check_daily(self, est_tokens: int = 0) -> str:
         """Raise QuotaExhausted if today's budget is spent. Returns today's day key."""
         day = self.day_fn()
         snap = self.store.snapshot(self.bucket, day)
         if snap.get("exhausted"):
-            raise QuotaExhausted(f"{QUOTA_MESSAGE} ({self.bucket}: {snap['exhausted']})",
-                                 bucket=self.bucket, reason=snap["exhausted"])
+            raise QuotaExhausted(
+                f"{QUOTA_MESSAGE} ({self.bucket}: {snap['exhausted']})",
+                bucket=self.bucket,
+                reason=snap["exhausted"],
+            )
         rpd, tpd = self.limits.requests_per_day, self.limits.tokens_per_day
         if rpd is not None and snap["requests"] >= rpd:
             raise self._exhaust(day, f"requests_per_day {snap['requests']}/{rpd} used")
@@ -310,7 +339,7 @@ class QuotaGuard:
         self.check_daily(est_tokens)
         self.rpm.acquire()
         entry = self.tpm.reserve(est_tokens if tpm_tokens is None else tpm_tokens)
-        day = self.check_daily(est_tokens)   # another thread may have used the last slot meanwhile
+        day = self.check_daily(est_tokens)  # another thread may have used the last slot meanwhile
         self.store.add(self.bucket, day, requests=1)
         return Ticket(self.bucket, day, entry)
 

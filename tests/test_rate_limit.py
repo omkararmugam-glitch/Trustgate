@@ -12,11 +12,15 @@ from trustgate import quota as Q
 from trustgate.errors import QuotaExhausted
 from trustgate.llm_client import LLMClient, LLMError, LLMResponse, _Retryable, auto_workers
 
-TPM_MSG = ("429: Rate limit reached for model `openai/gpt-oss-20b` in organization `org_x` service tier "
-           "`on_demand` on tokens per minute (TPM): Limit 8000, Used 7419, Requested 2213. "
-           "Please try again in 1.24s. Need more tokens? Upgrade to Dev Tier today.")
-TPD_MSG = ("429: Rate limit reached for model `openai/gpt-oss-20b` on tokens per day (TPD): Limit 200000, "
-           "Used 199500, Requested 2213. Please try again in 6m30s.")
+TPM_MSG = (
+    "429: Rate limit reached for model `openai/gpt-oss-20b` in organization `org_x` service tier "
+    "`on_demand` on tokens per minute (TPM): Limit 8000, Used 7419, Requested 2213. "
+    "Please try again in 1.24s. Need more tokens? Upgrade to Dev Tier today."
+)
+TPD_MSG = (
+    "429: Rate limit reached for model `openai/gpt-oss-20b` on tokens per day (TPD): Limit 200000, "
+    "Used 199500, Requested 2213. Please try again in 6m30s."
+)
 
 
 class FakeTime:
@@ -38,7 +42,9 @@ class FakeTime:
 
 
 def tpm429(msg=TPM_MSG, retry_after=None):
-    return _Retryable(msg, retry_after=retry_after, rate_limited=True, daily=OC.is_daily_limit(msg), status=429)
+    return _Retryable(
+        msg, retry_after=retry_after, rate_limited=True, daily=OC.is_daily_limit(msg), status=429
+    )
 
 
 @pytest.fixture
@@ -53,8 +59,13 @@ def client(tmp_path, monkeypatch):
 
 
 def ok(req, text="ok", in_tok=100, out_tok=50):
-    return LLMResponse(content=[{"type": "text", "text": text}], model=req["model"], stop_reason="end_turn",
-                       input_tokens=in_tok, output_tokens=out_tok)
+    return LLMResponse(
+        content=[{"type": "text", "text": text}],
+        model=req["model"],
+        stop_reason="end_turn",
+        input_tokens=in_tok,
+        output_tokens=out_tok,
+    )
 
 
 def _msgs(tag="x"):
@@ -62,10 +73,16 @@ def _msgs(tag="x"):
 
 
 # ---------------------------------------------------------------------------- parsing
-@pytest.mark.parametrize("msg, secs", [
-    ("Please try again in 7.66s.", 7.66), ("try again in 1m2.5s", 62.5), ("try again in 450ms", 0.45),
-    ("Try again in 2h3m", 7380.0), ("no hint", None),
-])
+@pytest.mark.parametrize(
+    "msg, secs",
+    [
+        ("Please try again in 7.66s.", 7.66),
+        ("try again in 1m2.5s", 62.5),
+        ("try again in 450ms", 0.45),
+        ("Try again in 2h3m", 7380.0),
+        ("no hint", None),
+    ],
+)
 def test_parse_try_again(msg, secs):
     assert OC.parse_try_again(msg) == secs
 
@@ -76,20 +93,25 @@ def test_tpm_429s_do_not_use_attempts(client, monkeypatch):
 
     def attempt(req):
         calls.append(req)
-        if len(calls) <= 8:                      # more 429s than max_attempts (5)
+        if len(calls) <= 8:  # more 429s than max_attempts (5)
             raise tpm429()
         return ok(req)
+
     monkeypatch.setattr(client, "_attempt_openai", attempt)
     resp = client.complete("judge", "sys", _msgs())
     assert resp.text == "ok" and len(calls) == 9
     waits = [s for s in client.ft.sleeps if s >= 1.24 + 1.0 - 1e-9]
-    assert len(client.notices) == 8 and all("waiting" in n and "rate limit" in n for n in client.notices)
-    assert all(1.24 + 1.0 <= s <= 1.24 + 2.0 for s in waits[:8])          # try-again time + 1-2 s jitter
+    assert len(client.notices) == 8 and all(
+        "waiting" in n and "rate limit" in n for n in client.notices
+    )
+    assert all(1.24 + 1.0 <= s <= 1.24 + 2.0 for s in waits[:8])  # try-again time + 1-2 s jitter
 
 
 def test_retry_after_header_wins_over_message(client, monkeypatch):
     seq = [tpm429(retry_after=3.0)]
-    monkeypatch.setattr(client, "_attempt_openai", lambda req: (_ for _ in ()).throw(seq.pop()) if seq else ok(req))
+    monkeypatch.setattr(
+        client, "_attempt_openai", lambda req: (_ for _ in ()).throw(seq.pop()) if seq else ok(req)
+    )
     client.complete("judge", "sys", _msgs("h"))
     assert "waiting" in client.notices[0]
     assert any(4.0 <= s <= 5.0 for s in client.ft.sleeps)
@@ -101,6 +123,7 @@ def test_rate_limit_waits_are_capped(client, monkeypatch):
     def attempt(req):
         calls.append(1)
         raise tpm429()
+
     monkeypatch.setattr(client, "_attempt_openai", attempt)
     with pytest.raises(LLMError, match="60 consecutive waits"):
         client.complete("judge", "sys", _msgs("cap"))
@@ -113,6 +136,7 @@ def test_other_errors_still_use_the_attempt_budget(client, monkeypatch):
     def attempt(req):
         calls.append(1)
         raise _Retryable("503: overloaded", status=503)
+
     monkeypatch.setattr(client, "_attempt_openai", attempt)
     with pytest.raises(LLMError, match="after 5 attempts"):
         client.complete("judge", "sys", _msgs("5xx"))
@@ -125,6 +149,7 @@ def test_daily_429_still_stops_the_run(client, monkeypatch):
     def attempt(req):
         calls.append(1)
         raise tpm429(TPD_MSG)
+
     monkeypatch.setattr(client, "_attempt_openai", attempt)
     with pytest.raises(QuotaExhausted) as exc:
         client.complete("judge", "sys", _msgs("tpd"))
@@ -151,15 +176,17 @@ def test_two_workers_never_exceed_tpm_in_a_simulated_minute(client, monkeypatch)
 
     def attempt(req):
         prompt = len(req["system"]) // 4 + 200
-        used_out = int(req["max_tokens"] * 0.8)                 # 3,200 of 4,000
+        used_out = int(req["max_tokens"] * 0.8)  # 3,200 of 4,000
         with lock:
             sent.append((client.ft.clock(), prompt + used_out))
         return ok(req, in_tok=prompt, out_tok=used_out)
+
     monkeypatch.setattr(client, "_attempt_openai", attempt)
 
     def worker(k):
         for i in range(6):
             client.complete("judge", "s" * 2000, _msgs(f"{k}-{i}"))
+
     threads = [threading.Thread(target=worker, args=(k,)) for k in range(2)]
     for t in threads:
         t.start()
@@ -174,7 +201,7 @@ def test_two_workers_never_exceed_tpm_in_a_simulated_minute(client, monkeypatch)
 def test_reservation_is_reconciled_with_real_usage(client, monkeypatch):
     monkeypatch.setattr(client, "_attempt_openai", lambda req: ok(req, in_tok=300, out_tok=100))
     client.complete("judge", "sys", _msgs("rec"))
-    assert client.guard("openai/gpt-oss-20b", "groq").tpm.used() == 400   # not prompt + max_tokens
+    assert client.guard("openai/gpt-oss-20b", "groq").tpm.used() == 400  # not prompt + max_tokens
 
 
 # ---------------------------------------------------------------------------- workers
@@ -197,9 +224,9 @@ def test_auto_workers():
     assert auto_workers(["judge"], None, client=low) == 1
     assert auto_workers(["judge"], "auto", client=low) == 1
     assert len(low.notices) == 1 and "workers=1" in low.notices[0] and "8,000 TPM" in low.notices[0]
-    assert auto_workers(["judge"], 3, client=low) == 3                      # explicit wins
+    assert auto_workers(["judge"], 3, client=low) == 3  # explicit wins
     assert auto_workers(["judge"], None, client=_FakeClient(30000)) == 4
-    assert auto_workers(["judge"], None, client=_FakeClient(None)) == 4     # no TPM configured
+    assert auto_workers(["judge"], None, client=_FakeClient(None)) == 4  # no TPM configured
     assert auto_workers(["judge"], None, client=_FakeClient(8000, mock=True)) == 4
 
 
@@ -209,5 +236,8 @@ def test_groq_default_config_runs_one_worker(monkeypatch, tmp_path):
     monkeypatch.setattr(c, "notify", lambda m: None)
     from trustgate.config import load_yaml
 
-    assert load_yaml("judge.yaml")["workers"] == "auto" and load_yaml("redteam.yaml")["workers"] == "auto"
+    assert (
+        load_yaml("judge.yaml")["workers"] == "auto"
+        and load_yaml("redteam.yaml")["workers"] == "auto"
+    )
     assert auto_workers(["judge", "judge_secondary"], "auto", client=c) == 1

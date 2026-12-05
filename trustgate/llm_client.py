@@ -50,15 +50,30 @@ from trustgate.safe_io import append_text, atomic_write_text
 
 log = logging.getLogger("trustgate.llm")
 
-__all__ = ["LLMClient", "LLMError", "LLMResponse", "QuotaExhausted", "RateLimiter", "cache_key",
-           "get_client", "redact", "usage_summary"]
+__all__ = [
+    "LLMClient",
+    "LLMError",
+    "LLMResponse",
+    "QuotaExhausted",
+    "RateLimiter",
+    "cache_key",
+    "get_client",
+    "redact",
+    "usage_summary",
+]
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 KEY_ENV = {"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 PROVIDER_KINDS = ("gemini", "anthropic", "openai_compatible")
 # Env var names that hold secrets; configured providers add theirs (api_key_env) on load.
-_SECRET_ENVS: set[str] = {*KEY_ENV.values(), "GOOGLE_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY",
-                          "CEREBRAS_API_KEY", "OPENAI_API_KEY"}
+_SECRET_ENVS: set[str] = {
+    *KEY_ENV.values(),
+    "GOOGLE_API_KEY",
+    "MISTRAL_API_KEY",
+    "GROQ_API_KEY",
+    "CEREBRAS_API_KEY",
+    "OPENAI_API_KEY",
+}
 GEMINI_RAW = "gemini_parts"
 _GENERATED_ID = "gemini_call_"
 
@@ -117,15 +132,23 @@ class LLMResponse:
 class _Retryable(Exception):
     """A provider error worth retrying. ``retry_after`` is the server's requested wait (s)."""
 
-    def __init__(self, message: str, *, retry_after: float | None = None, daily: bool = False,
-                 rate_limited: bool = False, status: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after: float | None = None,
+        daily: bool = False,
+        rate_limited: bool = False,
+        status: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.retry_after, self.daily, self.rate_limited = retry_after, daily, rate_limited
         self.status = status
 
 
-RESUME_HINT = ("Completed calls are cached on disk; re-run the same command to resume "
-               "from where it stopped.")
+RESUME_HINT = (
+    "Completed calls are cached on disk; re-run the same command to resume from where it stopped."
+)
 
 
 def cache_key(payload: dict[str, Any]) -> str:
@@ -135,13 +158,13 @@ def cache_key(payload: dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------------------- secrets
 _KEY_PATTERNS = [
-    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),            # Google API key shape
-    re.compile(r"sk-ant-[0-9A-Za-z_\-]{10,}"),          # Anthropic key shape
-    re.compile(r"gsk_[0-9A-Za-z]{20,}"),                 # Groq key shape
-    re.compile(r"csk-[0-9A-Za-z]{20,}"),                 # Cerebras key shape
-    re.compile(r"(?i)(key=)[^&\s'\"]+"),                 # ?key=... in URLs
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),  # Google API key shape
+    re.compile(r"sk-ant-[0-9A-Za-z_\-]{10,}"),  # Anthropic key shape
+    re.compile(r"gsk_[0-9A-Za-z]{20,}"),  # Groq key shape
+    re.compile(r"csk-[0-9A-Za-z]{20,}"),  # Cerebras key shape
+    re.compile(r"(?i)(key=)[^&\s'\"]+"),  # ?key=... in URLs
     re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^\s'\",}]+"),
-    re.compile(r"(?i)(bearer\s+)[^\s'\",}]+"),            # Authorization: Bearer <key>
+    re.compile(r"(?i)(bearer\s+)[^\s'\",}]+"),  # Authorization: Bearer <key>
 ]
 
 
@@ -166,7 +189,9 @@ _LIMITERS_LOCK = threading.Lock()
 def estimate_tokens(request: dict[str, Any]) -> int:
     """Rough input-token estimate (~4 characters per token) for the per-minute token budget."""
     chars = len(request.get("system") or "") + len(json.dumps(request.get("messages"), default=str))
-    chars += len(json.dumps(request.get("tools") or [])) + len(json.dumps(request.get("json_schema") or {}))
+    chars += len(json.dumps(request.get("tools") or [])) + len(
+        json.dumps(request.get("json_schema") or {})
+    )
     return chars // 4 + 1
 
 
@@ -188,9 +213,14 @@ def to_gemini_tools(tools: list[dict[str, Any]] | None) -> list[Any] | None:
         return None
     from google.genai import types
 
-    decls = [types.FunctionDeclaration(name=t["name"], description=t.get("description", ""),
-                                       parameters_json_schema=t.get("input_schema") or {"type": "object"})
-             for t in tools]
+    decls = [
+        types.FunctionDeclaration(
+            name=t["name"],
+            description=t.get("description", ""),
+            parameters_json_schema=t.get("input_schema") or {"type": "object"},
+        )
+        for t in tools
+    ]
     return [types.Tool(function_declarations=decls)]
 
 
@@ -225,8 +255,13 @@ def to_gemini_contents(messages: list[dict[str, Any]]) -> list[Any]:
                 parts.append(types.Part(text=b["text"]))
             elif kind == "tool_use":
                 fc_id = None if b["id"].startswith(_GENERATED_ID) else b["id"]
-                parts.append(types.Part(function_call=types.FunctionCall(
-                    id=fc_id, name=b["name"], args=b.get("input") or {})))
+                parts.append(
+                    types.Part(
+                        function_call=types.FunctionCall(
+                            id=fc_id, name=b["name"], args=b.get("input") or {}
+                        )
+                    )
+                )
             elif kind == "tool_result":
                 tid = b["tool_use_id"]
                 raw_out = b.get("content")
@@ -240,17 +275,30 @@ def to_gemini_contents(messages: list[dict[str, Any]]) -> list[Any]:
                     payload = {"result": payload}
                 if b.get("is_error"):
                     payload = {"error": payload}
-                parts.append(types.Part(function_response=types.FunctionResponse(
-                    id=None if tid.startswith(_GENERATED_ID) else tid,
-                    name=names.get(tid, "unknown_tool"), response=payload)))
+                parts.append(
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=None if tid.startswith(_GENERATED_ID) else tid,
+                            name=names.get(tid, "unknown_tool"),
+                            response=payload,
+                        )
+                    )
+                )
             # thinking / redacted_thinking blocks (Anthropic-only) are dropped
         if parts:
             contents.append(types.Content(role=role, parts=parts))
     return contents
 
 
-_REFUSAL_FINISH = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION",
-                   "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT"}
+_REFUSAL_FINISH = {
+    "SAFETY",
+    "PROHIBITED_CONTENT",
+    "BLOCKLIST",
+    "SPII",
+    "RECITATION",
+    "IMAGE_SAFETY",
+    "IMAGE_PROHIBITED_CONTENT",
+}
 
 
 def from_gemini_response(resp: Any) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
@@ -272,8 +320,14 @@ def from_gemini_response(resp: Any) -> tuple[list[dict[str, Any]], str, dict[str
             continue  # thought summaries are not answer text; raw part is kept below
         if part.function_call is not None:
             fc = part.function_call
-            blocks.append({"type": "tool_use", "id": fc.id or f"{_GENERATED_ID}{i}",
-                           "name": fc.name, "input": dict(fc.args or {})})
+            blocks.append(
+                {
+                    "type": "tool_use",
+                    "id": fc.id or f"{_GENERATED_ID}{i}",
+                    "name": fc.name,
+                    "input": dict(fc.args or {}),
+                }
+            )
         elif part.text:
             blocks.append({"type": "text", "text": part.text})
     if parts:
@@ -323,10 +377,14 @@ class LLMClient:
     ) -> None:
         self.config = config or load_yaml("models.yaml")
         # An empty TRUSTGATE_PROVIDER (e.g. "TRUSTGATE_PROVIDER=" in .env) means "use the config".
-        self.provider = os.environ.get("TRUSTGATE_PROVIDER") or self.config.get("provider", "gemini")
+        self.provider = os.environ.get("TRUSTGATE_PROVIDER") or self.config.get(
+            "provider", "gemini"
+        )
         self.providers: dict[str, Any] = self.config.get("providers", {})
         if self.provider not in self.providers:
-            raise LLMError(f"Unknown provider '{self.provider}'. Configured: {sorted(self.providers)}")
+            raise LLMError(
+                f"Unknown provider '{self.provider}'. Configured: {sorted(self.providers)}"
+            )
         self.pcfg: dict[str, Any] = self.providers[self.provider]
         for p in self.providers.values():
             if p.get("api_key_env"):
@@ -339,9 +397,9 @@ class LLMClient:
         self._sleep = sleep
         self._clock = clock
         self._now = now or (lambda: dt.datetime.now(dt.UTC))
-        self._client = None                    # SDK client of the active provider (gemini/anthropic)
+        self._client = None  # SDK client of the active provider (gemini/anthropic)
         self._sdk_clients: dict[str, Any] = {}  # SDK clients of other providers used by a role
-        self._http: dict[str, Any] = {}        # httpx clients for openai_compatible providers
+        self._http: dict[str, Any] = {}  # httpx clients for openai_compatible providers
         self._http_transport = http_transport
         self._lock = threading.Lock()
         self.session_cost = 0.0
@@ -369,11 +427,14 @@ class LLMClient:
         name = name or self.provider
         kind = self.providers[name].get("kind", name)
         if kind not in PROVIDER_KINDS:
-            raise LLMError(f"Provider '{name}' has unknown kind '{kind}'. Use one of {PROVIDER_KINDS}.")
+            raise LLMError(
+                f"Provider '{name}' has unknown kind '{kind}'. Use one of {PROVIDER_KINDS}."
+            )
         return kind
 
-    def price_entry(self, model: str, on: dt.date | None = None,
-                    provider: str | None = None) -> dict[str, Any] | None:
+    def price_entry(
+        self, model: str, on: dt.date | None = None, provider: str | None = None
+    ) -> dict[str, Any] | None:
         """Price row for ``model`` effective on ``on`` (today by default)."""
         table = self.provider_cfg(provider).get("pricing_per_mtok", {}).get(model)
         if not table:
@@ -388,8 +449,14 @@ class LLMClient:
                 best = (start, p)
         return best[1] if best else None
 
-    def price(self, model: str, input_tokens: int, output_tokens: int,
-              on: dt.date | None = None, provider: str | None = None) -> float:
+    def price(
+        self,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        on: dt.date | None = None,
+        provider: str | None = None,
+    ) -> float:
         row = self.price_entry(model, on, provider)
         if not row:
             return 0.0
@@ -417,8 +484,13 @@ class LLMClient:
             g = _LIMITERS.get(key)
             if g is None or g.limits != limits:
                 g = _LIMITERS[key] = Q.QuotaGuard(
-                    bucket, limits, Q.get_store(self.quota_state),
-                    lambda: Q.provider_day(pcfg, self._now()), clock=self._clock, sleep=self._sleep)
+                    bucket,
+                    limits,
+                    Q.get_store(self.quota_state),
+                    lambda: Q.provider_day(pcfg, self._now()),
+                    clock=self._clock,
+                    sleep=self._sleep,
+                )
             return g
 
     def limiter(self, model: str, provider: str | None = None) -> RateLimiter:
@@ -426,10 +498,16 @@ class LLMClient:
         return self.guard(model, provider).rpm
 
     # ------------------------------------------------------------------ public API
-    def build_request(self, role: str, system: str, messages: list[dict[str, Any]], *,
-                      tools: list[dict[str, Any]] | None = None,
-                      json_schema: dict[str, Any] | None = None,
-                      max_tokens: int | None = None) -> dict[str, Any]:
+    def build_request(
+        self,
+        role: str,
+        system: str,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        json_schema: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
         """Everything that determines the answer; its hash is the cache key (no secrets)."""
         s = self.role_settings(role)
         provider = s["provider"]
@@ -448,14 +526,16 @@ class LLMClient:
             request["fallbacks"] = bool(s.get("fallbacks", False))
             return request
         if s.get("fallbacks"):
-            raise LLMError(f"Role '{role}': model fallbacks are not supported for provider "
-                           f"'{provider}'. Set fallbacks: false.")
+            raise LLMError(
+                f"Role '{role}': model fallbacks are not supported for provider "
+                f"'{provider}'. Set fallbacks: false."
+            )
         request["temperature"] = s.get("temperature")
         if kind == "gemini":
             request["thinking_level"] = s.get("thinking_level")
         else:
             request["reasoning_effort"] = s.get("reasoning_effort")
-            if json_schema and s.get("json_mode"):   # only when set, so other cache keys stay
+            if json_schema and s.get("json_mode"):  # only when set, so other cache keys stay
                 request["json_mode"] = s["json_mode"]
         return request
 
@@ -473,26 +553,33 @@ class LLMClient:
         if self.mock:
             model = self.role_settings(role)["model"]
             if mock is None:
-                raise LLMError(f"Mock mode is on but no mock responder was given for role '{role}'.")
+                raise LLMError(
+                    f"Mock mode is on but no mock responder was given for role '{role}'."
+                )
             out = mock(MockRequest(role, system, messages, tools, json_schema))
             content = [{"type": "text", "text": out}] if isinstance(out, str) else out
             stop = "tool_use" if any(b.get("type") == "tool_use" for b in content) else "end_turn"
             return LLMResponse(content=content, model=f"mock:{model}", stop_reason=stop, mock=True)
 
-        request = self.build_request(role, system, messages, tools=tools,
-                                     json_schema=json_schema, max_tokens=max_tokens)
+        request = self.build_request(
+            role, system, messages, tools=tools, json_schema=json_schema, max_tokens=max_tokens
+        )
         key = cache_key(request)
         cached = self._cache_get(key)
         if cached is not None:
-            resp = LLMResponse(**{k: cached[k] for k in ("content", "model", "stop_reason")},
-                               input_tokens=cached.get("input_tokens", 0),
-                               output_tokens=cached.get("output_tokens", 0),
-                               cost_usd=0.0, cached=True, meta=cached.get("meta", {}))
+            resp = LLMResponse(
+                **{k: cached[k] for k in ("content", "model", "stop_reason")},
+                input_tokens=cached.get("input_tokens", 0),
+                output_tokens=cached.get("output_tokens", 0),
+                cost_usd=0.0,
+                cached=True,
+                meta=cached.get("meta", {}),
+            )
             self._log_usage(role, resp, request["provider"])
             return resp
 
-        resp = self._call_with_retries(request, cache_key=key)   # cached inside, before bookkeeping
-        if self.use_cache and not self._cache_path(key).exists():   # e.g. a test double
+        resp = self._call_with_retries(request, cache_key=key)  # cached inside, before bookkeeping
+        if self.use_cache and not self._cache_path(key).exists():  # e.g. a test double
             self._cache_put(key, resp.to_dict())
         self._log_usage(role, resp, request["provider"])
         return resp
@@ -500,8 +587,12 @@ class LLMClient:
     # ------------------------------------------------------------------ retries
     def _retry_cfg(self) -> tuple[int, float, float, float]:
         r = self.config.get("retry", {})
-        return (int(r.get("max_attempts", 5)), float(r.get("base_delay_s", 2.0)),
-                float(r.get("max_delay_s", 60.0)), float(r.get("max_retry_after_s", 300.0)))
+        return (
+            int(r.get("max_attempts", 5)),
+            float(r.get("base_delay_s", 2.0)),
+            float(r.get("max_delay_s", 60.0)),
+            float(r.get("max_retry_after_s", 300.0)),
+        )
 
     def _max_rate_limit_waits(self) -> int:
         return int(self.config.get("retry", {}).get("max_rate_limit_waits", 60))
@@ -510,7 +601,9 @@ class LLMClient:
         """One-line progress notice on stderr (rate-limit waits)."""
         print(message, file=sys.stderr, flush=True)
 
-    def _call_with_retries(self, request: dict[str, Any], cache_key: str | None = None) -> LLMResponse:
+    def _call_with_retries(
+        self, request: dict[str, Any], cache_key: str | None = None
+    ) -> LLMResponse:
         """Quota guard + one provider call, retried on transient errors.
 
         Before sending, the prompt estimate plus ``max_tokens`` is reserved in the per-minute
@@ -529,14 +622,19 @@ class LLMClient:
         provider = request["provider"]
         model = request["model"]
         kind = self.kind(provider)
-        call = {"gemini": self._attempt_gemini, "anthropic": self._attempt_anthropic,
-                "openai_compatible": self._attempt_openai}[kind]
+        call = {
+            "gemini": self._attempt_gemini,
+            "anthropic": self._attempt_anthropic,
+            "openai_compatible": self._attempt_openai,
+        }[kind]
         attempts, base, cap, max_after = self._retry_cfg()
         max_waits = self._max_rate_limit_waits()
         guard = self.guard(model, provider)
         prompt_est = estimate_tokens(request)
-        est = prompt_est + int(self.provider_cfg(provider).get("tpm_output_reserve", 1000))   # daily check
-        tpm_est = prompt_est + int(request.get("max_tokens") or 0)                            # per-minute
+        est = prompt_est + int(
+            self.provider_cfg(provider).get("tpm_output_reserve", 1000)
+        )  # daily check
+        tpm_est = prompt_est + int(request.get("max_tokens") or 0)  # per-minute
         last = ""
         attempt = 1
         rate_waits = 0
@@ -553,24 +651,34 @@ class LLMClient:
                 wait = e.retry_after if e.retry_after is not None else OC.parse_try_again(last)
                 if e.rate_limited and (e.daily or (wait is not None and wait > max_after)):
                     why = "daily limit" if e.daily else f"server asked to wait {wait:.0f}s"
-                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}").named(provider, model) from None
-                if e.rate_limited:   # per-minute limit: wait it out, no attempt used
+                    raise guard.server_exhausted(ticket, f"{why}: {last[:300]}").named(
+                        provider, model
+                    ) from None
+                if e.rate_limited:  # per-minute limit: wait it out, no attempt used
                     rate_waits += 1
                     if rate_waits > max_waits:
-                        raise LLMError(f"LLM call still rate-limited after {max_waits} consecutive waits "
-                                       f"({provider} {model}): {last}. {RESUME_HINT}") from None
-                    delay = (wait if wait is not None else self._backoff(min(rate_waits, 6), base, cap))
+                        raise LLMError(
+                            f"LLM call still rate-limited after {max_waits} consecutive waits "
+                            f"({provider} {model}): {last}. {RESUME_HINT}"
+                        ) from None
+                    delay = (
+                        wait if wait is not None else self._backoff(min(rate_waits, 6), base, cap)
+                    )
                     delay += random.uniform(1.0, 2.0)
                     guard.tpm.block_for(delay)
-                    self.notify(f"waiting {delay:.1f}s for rate limit ({provider} {model}; "
-                                f"wait {rate_waits}/{max_waits})")
+                    self.notify(
+                        f"waiting {delay:.1f}s for rate limit ({provider} {model}; "
+                        f"wait {rate_waits}/{max_waits})"
+                    )
                     self._sleep(delay)
                     continue
                 rate_waits = 0
                 if wait is not None and wait > max_after:
                     wait = None  # not a quota signal: fall back to normal backoff
                 if attempt >= attempts:
-                    raise LLMError(f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}") from None
+                    raise LLMError(
+                        f"LLM call failed after {attempts} attempts: {last}. {RESUME_HINT}"
+                    ) from None
                 delay = self._backoff(attempt, base, cap)
                 self._sleep(max(delay, wait) if wait is not None else delay)
                 attempt += 1
@@ -585,8 +693,11 @@ class LLMClient:
             try:
                 guard.after_response(ticket, self._rate_counted_tokens(provider, resp))
             except Exception as e:  # noqa: BLE001
-                log.warning("quota bookkeeping failed after a successful %s call (%s); response kept",
-                            provider, e)
+                log.warning(
+                    "quota bookkeeping failed after a successful %s call (%s); response kept",
+                    provider,
+                    e,
+                )
             return resp
 
     def _rate_counted_tokens(self, provider: str, resp: LLMResponse) -> int:
@@ -612,8 +723,13 @@ class LLMClient:
             msg = redact(f"{code} {getattr(e, 'status', '')}: {getattr(e, 'message', '')}")
             if code == 429 or code >= 500 or code == 408:
                 raw = redact(getattr(e, "details", "") or "")
-                raise _Retryable(msg, retry_after=_retry_after_s(e), rate_limited=code == 429,
-                                 daily=code == 429 and OC.is_daily_limit(f"{msg} {raw}"), status=code) from None
+                raise _Retryable(
+                    msg,
+                    retry_after=_retry_after_s(e),
+                    rate_limited=code == 429,
+                    daily=code == 429 and OC.is_daily_limit(f"{msg} {raw}"),
+                    status=code,
+                ) from None
             raise ProviderError(f"Non-retryable Gemini API error {msg}", status=code) from None
         except (httpx.TransportError, ConnectionError, TimeoutError) as e:
             raise _Retryable(redact(f"{type(e).__name__}: {e}")) from None
@@ -626,15 +742,22 @@ class LLMClient:
         except anthropic.RateLimitError as e:
             headers = getattr(getattr(e, "response", None), "headers", None)
             msg = redact(e)
-            raise _Retryable(msg, retry_after=OC.parse_retry_after(headers), rate_limited=True,
-                             daily=OC.is_daily_limit(msg), status=429) from None
+            raise _Retryable(
+                msg,
+                retry_after=OC.parse_retry_after(headers),
+                rate_limited=True,
+                daily=OC.is_daily_limit(msg),
+                status=429,
+            ) from None
         except (anthropic.APIConnectionError, anthropic.InternalServerError) as e:
             raise _Retryable(redact(e)) from None
         except anthropic.APIStatusError as e:
             if e.status_code >= 500 or e.status_code == 529:
                 raise _Retryable(redact(e), status=e.status_code) from None
-            raise ProviderError(f"Non-retryable API error {e.status_code}: {redact(e.message)}",
-                                status=e.status_code) from None
+            raise ProviderError(
+                f"Non-retryable API error {e.status_code}: {redact(e.message)}",
+                status=e.status_code,
+            ) from None
 
     # ------------------------------------------------------------------ Gemini
     def _sdk(self, provider: str, factory: Callable[[], Any]) -> Any:
@@ -657,7 +780,9 @@ class LLMClient:
         env = self.provider_cfg(provider).get("api_key_env") or KEY_ENV.get(self.kind(provider), "")
         key = os.environ.get(env) if env else None
         if not key:
-            raise LLMError(f"{env or 'API key env var'} is not set (put it in .env; see .env.example).")
+            raise LLMError(
+                f"{env or 'API key env var'} is not set (put it in .env; see .env.example)."
+            )
         return key
 
     @staticmethod
@@ -678,8 +803,13 @@ class LLMClient:
             key = self._key(provider)
             self._quiet_transport_logs()
             # SDK retries off: our own loop handles retries, rate limiting and logging.
-            return genai.Client(api_key=key, http_options=types.HttpOptions(
-                timeout=600_000, retry_options=types.HttpRetryOptions(attempts=1)))
+            return genai.Client(
+                api_key=key,
+                http_options=types.HttpOptions(
+                    timeout=600_000, retry_options=types.HttpRetryOptions(attempts=1)
+                ),
+            )
+
         return self._sdk(provider, make)
 
     def _call_gemini(self, request: dict[str, Any]) -> LLMResponse:
@@ -695,7 +825,8 @@ class LLMClient:
             cfg["temperature"] = request["temperature"]
         if request.get("thinking_level"):
             cfg["thinking_config"] = types.ThinkingConfig(
-                thinking_level=str(request["thinking_level"]).upper())
+                thinking_level=str(request["thinking_level"]).upper()
+            )
         tools = to_gemini_tools(request.get("tools"))
         if tools:
             cfg["tools"] = tools
@@ -704,8 +835,10 @@ class LLMClient:
             cfg["response_json_schema"] = request["json_schema"]
 
         resp = client.models.generate_content(
-            model=request["model"], contents=to_gemini_contents(request["messages"]),
-            config=types.GenerateContentConfig(**cfg))
+            model=request["model"],
+            contents=to_gemini_contents(request["messages"]),
+            config=types.GenerateContentConfig(**cfg),
+        )
 
         content, stop, meta = from_gemini_response(resp)
         usage = resp.usage_metadata
@@ -714,15 +847,27 @@ class LLMClient:
         thoughts = int(getattr(usage, "thoughts_token_count", 0) or 0)
         out_tok = int(getattr(usage, "candidates_token_count", 0) or 0) + thoughts
         served = getattr(resp, "model_version", None) or request["model"]
-        meta.update({"requested_model": request["model"], "model_version": served,
-                     "thoughts_tokens": thoughts})
+        meta.update(
+            {
+                "requested_model": request["model"],
+                "model_version": served,
+                "thoughts_tokens": thoughts,
+            }
+        )
         # Output price includes thinking tokens (Gemini pricing page).
         cost = self.price(request["model"], in_tok, out_tok, provider=request["provider"])
         with self._lock:
             self.session_calls += 1
             self.session_cost += cost
-        return LLMResponse(content=content, model=request["model"], stop_reason=stop,
-                           input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+        return LLMResponse(
+            content=content,
+            model=request["model"],
+            stop_reason=stop,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost,
+            meta=meta,
+        )
 
     # ------------------------------------------------------------------ Anthropic
     def _anthropic(self, provider: str | None = None):
@@ -734,6 +879,7 @@ class LLMClient:
             except ImportError as e:  # pragma: no cover
                 raise LLMError("pip install anthropic") from e
             return anthropic.Anthropic(max_retries=0, timeout=600.0)
+
         return self._sdk(provider, make)
 
     def _call_anthropic(self, request: dict[str, Any]) -> LLMResponse:
@@ -775,8 +921,15 @@ class LLMClient:
         with self._lock:
             self.session_calls += 1
             self.session_cost += cost
-        return LLMResponse(content=content, model=msg.model, stop_reason=msg.stop_reason,
-                           input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+        return LLMResponse(
+            content=content,
+            model=msg.model,
+            stop_reason=msg.stop_reason,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost,
+            meta=meta,
+        )
 
     # ------------------------------------------------------------------ OpenAI-compatible
     def _openai_http(self, provider: str):
@@ -794,7 +947,9 @@ class LLMClient:
                 client = self._http[provider] = httpx.Client(
                     base_url=str(pcfg["base_url"]).rstrip("/") + "/",
                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-                    timeout=float(pcfg.get("timeout_s", 600)), transport=self._http_transport)
+                    timeout=float(pcfg.get("timeout_s", 600)),
+                    transport=self._http_transport,
+                )
             return client
 
     def _attempt_openai(self, request: dict[str, Any]) -> LLMResponse:
@@ -810,21 +965,37 @@ class LLMClient:
         if r.status_code >= 400:
             msg = redact(f"{r.status_code}: {OC.error_message(r)}")
             if r.status_code == 429:
-                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), rate_limited=True,
-                                 daily=OC.is_daily_limit(msg), status=429) from None
+                raise _Retryable(
+                    msg,
+                    retry_after=OC.parse_retry_after(r.headers),
+                    rate_limited=True,
+                    daily=OC.is_daily_limit(msg),
+                    status=429,
+                ) from None
             if r.status_code >= 500 or r.status_code == 408:
-                raise _Retryable(msg, retry_after=OC.parse_retry_after(r.headers), status=r.status_code) from None
+                raise _Retryable(
+                    msg, retry_after=OC.parse_retry_after(r.headers), status=r.status_code
+                ) from None
             bad_output = OC.schema_failure(r)
             if bad_output is not None:
                 # The model answered, but not in the requested JSON schema (Groq:
                 # json_validate_failed). That is a model-quality outcome, not a transport
                 # failure: return the raw output so the caller's parse-and-retry handles it.
-                return LLMResponse(content=[{"type": "text", "text": bad_output}] if bad_output else [],
-                                   model=request["model"], stop_reason="error:json_validate_failed",
-                                   meta={"requested_model": request["model"], "provider_error": msg[:300]})
-            hint = (" The provider says this account has no paid API access (HTTP 402): add credits "
-                    "or move these roles to another provider." if r.status_code == 402 else "")
-            raise ProviderError(f"Non-retryable {provider} API error {msg}.{hint}", status=r.status_code) from None
+                return LLMResponse(
+                    content=[{"type": "text", "text": bad_output}] if bad_output else [],
+                    model=request["model"],
+                    stop_reason="error:json_validate_failed",
+                    meta={"requested_model": request["model"], "provider_error": msg[:300]},
+                )
+            hint = (
+                " The provider says this account has no paid API access (HTTP 402): add credits "
+                "or move these roles to another provider."
+                if r.status_code == 402
+                else ""
+            )
+            raise ProviderError(
+                f"Non-retryable {provider} API error {msg}.{hint}", status=r.status_code
+            ) from None
         try:
             data = r.json()
         except ValueError:
@@ -835,8 +1006,15 @@ class LLMClient:
         with self._lock:
             self.session_calls += 1
             self.session_cost += cost
-        return LLMResponse(content=content, model=request["model"], stop_reason=stop,
-                           input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost, meta=meta)
+        return LLMResponse(
+            content=content,
+            model=request["model"],
+            stop_reason=stop,
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cost_usd=cost,
+            meta=meta,
+        )
 
     def smoke_targets(self, all_providers: bool = False) -> list[tuple[str, str]]:
         """(provider, model) pairs to smoke-test: one per provider used by the active profile's
@@ -856,9 +1034,16 @@ class LLMClient:
         """One tiny, uncached call. Returns {provider, model, outcome, detail}; outcome is
         OK | 402 | 429 | auth error | other. Counts against the quota like any request.
         Nothing returned contains a key: details are redacted, and outcomes are fixed words."""
-        request: dict[str, Any] = {"provider": provider, "model": model, "system": "Reply with the word OK.",
-                                   "messages": [{"role": "user", "content": "ping"}], "tools": None,
-                                   "json_schema": None, "max_tokens": 64, "temperature": None}
+        request: dict[str, Any] = {
+            "provider": provider,
+            "model": model,
+            "system": "Reply with the word OK.",
+            "messages": [{"role": "user", "content": "ping"}],
+            "tools": None,
+            "json_schema": None,
+            "max_tokens": 64,
+            "temperature": None,
+        }
         kind = self.kind(provider)
         if kind == "anthropic":
             request.update(effort=None, fallbacks=False)
@@ -866,14 +1051,21 @@ class LLMClient:
             request["thinking_level"] = None
         else:
             request["reasoning_effort"] = None
-        call = {"gemini": self._attempt_gemini, "anthropic": self._attempt_anthropic,
-                "openai_compatible": self._attempt_openai}[kind]
+        call = {
+            "gemini": self._attempt_gemini,
+            "anthropic": self._attempt_anthropic,
+            "openai_compatible": self._attempt_openai,
+        }[kind]
         out: dict[str, Any] = {"provider": provider, "model": model}
         guard = self.guard(model, provider)
         try:
             ticket = guard.before_request(estimate_tokens(request) + 64)
         except QuotaExhausted as e:
-            return {**out, "outcome": "429", "detail": f"daily quota used up (local counter): {e.reason}"}
+            return {
+                **out,
+                "outcome": "429",
+                "detail": f"daily quota used up (local counter): {e.reason}",
+            }
         tokens = 0
         try:
             resp = call(request)
@@ -896,7 +1088,7 @@ class LLMClient:
         except LLMError as e:
             msg = str(e)
             out.update(outcome="auth error" if "is not set" in msg else "other", detail=msg)
-        except Exception as e:   # anything else (SDK quirks): report, never raise
+        except Exception as e:  # anything else (SDK quirks): report, never raise
             out.update(outcome="other", detail=f"{type(e).__name__}: {e}")
         finally:
             try:
@@ -913,12 +1105,16 @@ class LLMClient:
         if kind == "openai_compatible":
             r = self._openai_http(provider).get("models")
             if r.status_code >= 400:
-                raise LLMError(redact(f"{provider} model list failed: {r.status_code}: {OC.error_message(r)}"))
+                raise LLMError(
+                    redact(f"{provider} model list failed: {r.status_code}: {OC.error_message(r)}")
+                )
             data = r.json()
             rows = data.get("data", data) if isinstance(data, dict) else data
             return sorted(m["id"] for m in rows if isinstance(m, dict) and m.get("id"))
         if kind == "gemini":
-            return sorted(str(m.name).removeprefix("models/") for m in self._gemini(provider).models.list())
+            return sorted(
+                str(m.name).removeprefix("models/") for m in self._gemini(provider).models.list()
+            )
         return sorted(m.id for m in self._anthropic(provider).models.list())
 
     # ------------------------------------------------------------------ cache + logging
@@ -941,7 +1137,9 @@ class LLMClient:
         """Save a response (atomic, retried). Never raises: an unsaved entry is only a future
         cache miss, while the response itself is still returned to the caller."""
         try:
-            return atomic_write_text(self._cache_path(key), json.dumps(value, ensure_ascii=False), strict=False)
+            return atomic_write_text(
+                self._cache_path(key), json.dumps(value, ensure_ascii=False), strict=False
+            )
         except Exception as e:  # noqa: BLE001
             log.warning("could not cache LLM response %s: %s", key[:12], e)
             return False
@@ -962,7 +1160,7 @@ class LLMClient:
         if not resp.cached and (resp.meta or {}).get("cached_prompt_tokens") is not None:
             row["provider_cached_tokens"] = resp.meta["cached_prompt_tokens"]
         try:
-            append_text(self.usage_log, json.dumps(row) + "\n", strict=False)   # locked + retried
+            append_text(self.usage_log, json.dumps(row) + "\n", strict=False)  # locked + retried
         except Exception as e:  # noqa: BLE001 - the usage log must never stop a run
             log.warning("could not write usage log: %s", e)
 
@@ -977,8 +1175,13 @@ def _strip_gemini(msg: dict[str, Any]) -> dict[str, Any]:
 def usage_summary(path=None) -> dict[str, Any]:
     """Aggregate the usage log: calls, cache hits, tokens and spend per model."""
     path = path or (CACHE_DIR / "usage.jsonl")
-    summary: dict[str, Any] = {"calls": 0, "cache_hits": 0, "cost_usd": 0.0,
-                               "provider_cached_tokens": 0, "by_model": {}}
+    summary: dict[str, Any] = {
+        "calls": 0,
+        "cache_hits": 0,
+        "cost_usd": 0.0,
+        "provider_cached_tokens": 0,
+        "by_model": {},
+    }
     if not path.exists():
         return summary
     with open(path, encoding="utf-8") as fh:
@@ -987,9 +1190,16 @@ def usage_summary(path=None) -> dict[str, Any]:
             summary["calls"] += 1
             summary["cache_hits"] += int(row.get("cached", False))
             summary["cost_usd"] += row.get("cost_usd", 0.0)
-            m = summary["by_model"].setdefault(row["model"], {"calls": 0, "input_tokens": 0,
-                                                              "output_tokens": 0, "cost_usd": 0.0,
-                                                              "provider_cached_tokens": 0})
+            m = summary["by_model"].setdefault(
+                row["model"],
+                {
+                    "calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cost_usd": 0.0,
+                    "provider_cached_tokens": 0,
+                },
+            )
             m["calls"] += 1
             pc = int(row.get("provider_cached_tokens", 0) or 0)
             m["provider_cached_tokens"] += pc
@@ -1004,13 +1214,17 @@ def usage_summary(path=None) -> dict[str, Any]:
 _default: LLMClient | None = None
 
 
-LOW_TPM = 20_000          # below this, parallel workers mostly collide on the per-minute token limit
+LOW_TPM = 20_000  # below this, parallel workers mostly collide on the per-minute token limit
 DEFAULT_WORKERS = 4
 _WORKER_NOTICES: set[tuple[str, ...]] = set()
 
 
-def auto_workers(roles: list[str], requested: int | str | None = None, client: LLMClient | None = None,
-                 default: int = DEFAULT_WORKERS) -> int:
+def auto_workers(
+    roles: list[str],
+    requested: int | str | None = None,
+    client: LLMClient | None = None,
+    default: int = DEFAULT_WORKERS,
+) -> int:
     """Worker threads for a phase that calls ``roles``.
 
     An explicit number (config or CLI) is used as given. ``None`` / ``"auto"`` / 0 means: 1 if
@@ -1033,9 +1247,11 @@ def auto_workers(roles: list[str], requested: int | str | None = None, client: L
     key = tuple(sorted(set(low)))
     if key not in _WORKER_NOTICES:
         _WORKER_NOTICES.add(key)
-        client.notify(f"workers=1: {', '.join(key)} is under {LOW_TPM:,} tokens/minute, so parallel "
-                      "workers would only trigger rate-limit waits. Set `workers:` to a number in the "
-                      "config (or --workers) to override.")
+        client.notify(
+            f"workers=1: {', '.join(key)} is under {LOW_TPM:,} tokens/minute, so parallel "
+            "workers would only trigger rate-limit waits. Set `workers:` to a number in the "
+            "config (or --workers) to override."
+        )
     return 1
 
 

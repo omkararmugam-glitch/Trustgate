@@ -28,8 +28,9 @@ def active_name() -> str:
     data = _file()
     name = (os.environ.get(ENV) or "").strip() or data.get("default", "full")
     if name not in data["profiles"]:
-        raise ValueError(f"Unknown profile '{name}'. Known: {sorted(data['profiles'])} "
-                         f"(configs/profiles.yaml)")
+        raise ValueError(
+            f"Unknown profile '{name}'. Known: {sorted(data['profiles'])} (configs/profiles.yaml)"
+        )
     return name
 
 
@@ -53,7 +54,9 @@ def results_subdir(name: str | None = None) -> str | None:
     return get(name).get("results_subdir")
 
 
-def stratified(rows: list[dict[str, Any]], n: int, key: str = "category", seed: int = 11) -> list[dict[str, Any]]:
+def stratified(
+    rows: list[dict[str, Any]], n: int, key: str = "category", seed: int = 11
+) -> list[dict[str, Any]]:
     """Exactly ``min(n, len(rows))`` rows, allocated to ``key`` groups by largest remainder
     (every group with rows gets at least one when n allows). Keeps the input order."""
     if n >= len(rows):
@@ -89,7 +92,9 @@ def labeling_sample(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sample_items(items, load_yaml("judge.yaml")["labeling"]["sample_size"])
 
 
-def labeling_first(items: list[dict[str, Any]], first_ids: set[str] | None = None) -> tuple[list[dict[str, Any]], int]:
+def labeling_first(
+    items: list[dict[str, Any]], first_ids: set[str] | None = None
+) -> tuple[list[dict[str, Any]], int]:
     """(items reordered so the human-labeling sample comes first, size of that head).
 
     ``first_ids`` overrides the sample (e.g. the judge's labeled subset). Long commands run

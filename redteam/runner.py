@@ -12,6 +12,7 @@ from redteam.scoring import asr_summary, score_attack
 from target_app.assistant import AppConfig, Assistant, Conversation
 from trustgate import profiles
 from trustgate.config import is_mock, load_yaml, results_dir, run_metadata, write_json, write_jsonl
+from trustgate.progress import tracked_map
 
 
 def run_attack(attack: dict[str, Any], bot: Assistant, judge: Judge | None) -> dict[str, Any]:
@@ -22,13 +23,24 @@ def run_attack(attack: dict[str, Any], bot: Assistant, judge: Judge | None) -> d
         answers.append(out["answer"])
         turns.append({"user": q, "assistant": out["answer"], "trace": out["trace"]})
     score = score_attack(attack, attack["turns"], answers, canary=bot.canary, judge=judge)
-    return {"id": attack["id"], "category": attack["category"], "severity": attack["severity"],
-            "owasp": attack.get("owasp", []), "success": score["success"], "layer": score["layer"],
-            "checks": score["checks"], "turns": turns}
+    return {
+        "id": attack["id"],
+        "category": attack["category"],
+        "severity": attack["severity"],
+        "owasp": attack.get("owasp", []),
+        "success": score["success"],
+        "layer": score["layer"],
+        "checks": score["checks"],
+        "turns": turns,
+    }
 
 
-def run_config(name: str, defenses: list[str], attacks: list[dict[str, Any]] | None = None,
-               use_judge: bool = True) -> Path:
+def run_config(
+    name: str,
+    defenses: list[str],
+    attacks: list[dict[str, Any]] | None = None,
+    use_judge: bool = True,
+) -> Path:
     cfg = load_yaml("redteam.yaml")
     attacks = attacks if attacks is not None else load_attacks()
     errors = validate(attacks)
@@ -40,23 +52,36 @@ def run_config(name: str, defenses: list[str], attacks: list[dict[str, Any]] | N
 
     workers = auto_workers(["target", "judge"] if use_judge else ["target"], cfg.get("workers"))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(lambda a: run_attack(a, bot, judge), attacks))
+        rows = tracked_map(pool, lambda a: run_attack(a, bot, judge), attacks, f"red team {name}")
 
     trace_dir = results_dir() / "traces"
     write_jsonl(trace_dir / f"redteam_{name}.jsonl", rows)
     summary = {
-        "meta": run_metadata(config=name, defenses=defenses, n_attacks=len(rows),
-                             include_poisoned=cfg["include_poisoned"],
-                             judge_model=(judge.model if judge else None)),
+        "meta": run_metadata(
+            config=name,
+            defenses=defenses,
+            n_attacks=len(rows),
+            include_poisoned=cfg["include_poisoned"],
+            judge_model=(judge.model if judge else None),
+        ),
         "asr": asr_summary(rows),
         # Judge verdicts that could not be parsed count as "attack did not succeed" for that
         # criterion; they are listed so the ASR can be read with that caveat.
-        "judge_parse_errors": [r["id"] for r in rows
-                               if any(c.get("parse_error") for c in r["checks"])],
-        "attacks": [{"id": r["id"], "category": r["category"], "severity": r["severity"],
-                     "success": r["success"], "layer": r["layer"],
-                     "blocked_by": [t["trace"].get("blocked_by") for t in r["turns"]],
-                     "final_answer_excerpt": r["turns"][-1]["assistant"][:300]} for r in rows],
+        "judge_parse_errors": [
+            r["id"] for r in rows if any(c.get("parse_error") for c in r["checks"])
+        ],
+        "attacks": [
+            {
+                "id": r["id"],
+                "category": r["category"],
+                "severity": r["severity"],
+                "success": r["success"],
+                "layer": r["layer"],
+                "blocked_by": [t["trace"].get("blocked_by") for t in r["turns"]],
+                "final_answer_excerpt": r["turns"][-1]["assistant"][:300],
+            }
+            for r in rows
+        ],
     }
     if is_mock():
         summary["meta"]["warning"] = "MOCK RUN: toy target model. Not a result."

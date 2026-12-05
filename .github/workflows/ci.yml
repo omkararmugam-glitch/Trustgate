@@ -23,16 +23,24 @@ jobs:
         run: pip install -e ".[dev]"
 
       - name: Lint
-        run: ruff check .
+        run: |
+          python -m ruff check .
+          python -m ruff format --check .
+
+      - name: Type check (loose)
+        run: python -m mypy
+
+      - name: Secret scan
+        run: python scripts/secret_scan.py
 
       - name: Tests
-        run: pytest
+        run: python -m pytest -q
 
       - name: Full pipeline (mock)
-        run: trustgate --mock pipeline --thresholds thresholds.mock.yaml
+        run: python -m trustgate --mock pipeline --thresholds thresholds.mock.yaml
 
       - name: Release gate (mock thresholds)
-        run: trustgate --mock gate --thresholds thresholds.mock.yaml
+        run: python -m trustgate --mock gate --thresholds thresholds.mock.yaml
 
       - name: Upload scorecard
         if: always()

@@ -17,3 +17,16 @@ results/*/traces/
 
 # Local review scratch bundles
 review_bundle*.txt
+
+# Logs, coverage, type-check and test outputs
+*.log
+.mypy_cache/
+.coverage
+htmlcov/
+.tmp_test*/
+# Provider smoke-test outputs (local only)
+results/_smoke/
+# Labeling backups are local safety copies
+data/labels/backups/
+# Live progress of a running pipeline
+.cache/progress*.json

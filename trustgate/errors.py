@@ -19,8 +19,15 @@ class QuotaExhausted(LLMError):
     """A daily request or token quota is used up. Re-running after the reset resumes the run:
     completed calls are cached on disk, so only the missing calls are made."""
 
-    def __init__(self, message: str, *, bucket: str = "", reason: str = "",
-                 provider: str = "", model: str = "") -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        bucket: str = "",
+        reason: str = "",
+        provider: str = "",
+        model: str = "",
+    ) -> None:
         super().__init__(message)
         self.bucket = bucket
         self.reason = reason
@@ -29,8 +36,13 @@ class QuotaExhausted(LLMError):
 
     def named(self, provider: str, model: str) -> QuotaExhausted:
         """Same error, with the provider and model that ran out in the message."""
-        return QuotaExhausted(f"{QUOTA_MESSAGE} (provider: {provider}, model: {model}; {self.reason})",
-                              bucket=self.bucket, reason=self.reason, provider=provider, model=model)
+        return QuotaExhausted(
+            f"{QUOTA_MESSAGE} (provider: {provider}, model: {model}; {self.reason})",
+            bucket=self.bucket,
+            reason=self.reason,
+            provider=provider,
+            model=model,
+        )
 
 
 QUOTA_MESSAGE = "daily quota reached, rerun tomorrow to resume"

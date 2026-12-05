@@ -1,12 +1,39 @@
+# Install once: python -m pre_commit install   (and: python -m pre_commit install --hook-type pre-push)
+# Ruff and the secret scan run through the active interpreter (language: system), so no extra
+# binaries are downloaded; on Windows, Application Control may block downloaded executables.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.9
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
     hooks:
-      - id: ruff
-        args: [--fix]
-      - id: ruff-format
+      - id: trailing-whitespace
+        exclude: '^(results/|data/eval/.*\.jsonl$)'
+      - id: end-of-file-fixer
+        exclude: '^(results/|docs/img/)'
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=1500]
   - repo: local
     hooks:
+      - id: ruff
+        name: ruff lint
+        entry: python -m ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: python -m ruff format
+        language: system
+        types: [python]
+      - id: secret-scan
+        name: secret scan (gsk_, AIza, sk-, long hex/base64)
+        entry: python scripts/secret_scan.py
+        language: system
+        pass_filenames: true
+      - id: no-env-file
+        name: never commit .env
+        entry: .env must never be committed
+        language: fail
+        files: '(^|/)\.env$'
       - id: pytest-mock
         name: pytest (mock mode)
         entry: python -m pytest -q

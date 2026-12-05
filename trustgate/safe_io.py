@@ -30,7 +30,7 @@ BASE_DELAY_S = 0.05
 MAX_DELAY_S = 0.5
 RETRY_ERRORS = (PermissionError, OSError)
 
-_sleep: Callable[[float], None] = time.sleep      # tests patch this
+_sleep: Callable[[float], None] = time.sleep  # tests patch this
 _replace: Callable[[str | os.PathLike, str | os.PathLike], None] = os.replace  # and this
 
 _PATH_LOCKS: dict[str, threading.Lock] = {}
@@ -65,8 +65,15 @@ def _retry(action: Callable[[], None], what: str, path: Path, tries: int) -> Exc
     return last
 
 
-def atomic_write_text(path: Path | str, text: str, *, strict: bool = True, tries: int = TRIES,
-                      newline: str | None = None, warn: bool = True) -> bool:
+def atomic_write_text(
+    path: Path | str,
+    text: str,
+    *,
+    strict: bool = True,
+    tries: int = TRIES,
+    newline: str | None = None,
+    warn: bool = True,
+) -> bool:
     """Write ``text`` to ``path`` atomically (temp file + replace, retried). True on success."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,9 +93,13 @@ def atomic_write_text(path: Path | str, text: str, *, strict: bool = True, tries
     if strict:
         raise err
     if warn:
-        log.warning("could not write %s after %d tries (%s); keeping data in memory, will retry on "
-                    "the next update. If the repo is in OneDrive or another synced folder, move it.",
-                    path, tries, err)
+        log.warning(
+            "could not write %s after %d tries (%s); keeping data in memory, will retry on "
+            "the next update. If the repo is in OneDrive or another synced folder, move it.",
+            path,
+            tries,
+            err,
+        )
     return False
 
 
@@ -114,7 +125,9 @@ def append_text(path: Path | str, text: str, *, strict: bool = False, tries: int
 def synced_folder_warning(path: Path | str) -> str | None:
     """A warning if ``path`` is inside a OneDrive folder (sync can lock files mid-write)."""
     if "onedrive" in str(path).lower():
-        return (f"warning: the repo is inside a OneDrive folder ({path}). OneDrive sync can lock "
-                "files while TrustGate writes them (cache, quota state, results); writes are retried, "
-                "but a non-synced folder (e.g. C:\\dev\\trustgate) is recommended for long runs.")
+        return (
+            f"warning: the repo is inside a OneDrive folder ({path}). OneDrive sync can lock "
+            "files while TrustGate writes them (cache, quota state, results); writes are retried, "
+            "but a non-synced folder (e.g. C:\\dev\\trustgate) is recommended for long runs."
+        )
     return None

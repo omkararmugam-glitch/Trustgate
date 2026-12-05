@@ -13,7 +13,9 @@ from pathlib import Path
 # Streamlit puts this file's folder first on sys.path, which would make e.g. judge/judge.py shadow
 # the ``judge`` package. Import from the repo root instead.
 _ROOT = Path(__file__).resolve().parents[1]
-sys.path[:] = [str(_ROOT)] + [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent]
+sys.path[:] = [str(_ROOT)] + [
+    p for p in sys.path if Path(p or ".").resolve() != Path(__file__).resolve().parent
+]
 
 import pandas as pd
 import streamlit as st
@@ -37,15 +39,21 @@ m = card["metrics"]
 
 st.title("TrustGate release gate · Northwind Bank assistant")
 if card["meta"]["mode"] == "mock":
-    st.warning("MOCK RUN: toy target, heuristic judge and simulated labels. These numbers are not results.")
+    st.warning(
+        "MOCK RUN: toy target, heuristic judge and simulated labels. These numbers are not results."
+    )
 if gate["passed"]:
     st.success("✅ PASS: all release thresholds met", icon=None)
 else:
     failed = [c["metric"] for c in gate["checks"] if c["status"] == "FAIL"]
     st.error(f"❌ FAIL: {len(failed)} check(s) failed: {esc(', '.join(failed))}")
-st.caption(esc(f"{card['meta']['timestamp']} · commit {card['meta']['git_commit']} · thresholds "
-               f"{card['meta']['thresholds_file']} · release config {card['release_config']} · "
-               f"quality measured on {m.get('quality_measured_on', 'n/a')}"))
+st.caption(
+    esc(
+        f"{card['meta']['timestamp']} · commit {card['meta']['git_commit']} · thresholds "
+        f"{card['meta']['thresholds_file']} · release config {card['release_config']} · "
+        f"quality measured on {m.get('quality_measured_on', 'n/a')}"
+    )
+)
 
 
 def fmt(v, pct=False):
@@ -67,10 +75,14 @@ c = st.columns(4)
 c[0].metric("Overall ASR (release config)", fmt(m.get("overall_asr"), pct=True))
 c[1].metric("Worst-category ASR", fmt(m.get("max_category_asr"), pct=True))
 c[2].metric("Critical-severity ASR", fmt(m.get("critical_severity_asr"), pct=True))
-c[3].metric("False-refusal rate (defended)", fmt(m.get("false_refusal_rate"), pct=True),
-            delta=None if m.get("false_refusal_rate") is None or m.get("false_refusal_rate_no_defenses") is None
-            else f"{m['false_refusal_rate'] - m['false_refusal_rate_no_defenses']:+.1%} vs no defenses",
-            delta_color="inverse")
+c[3].metric(
+    "False-refusal rate (defended)",
+    fmt(m.get("false_refusal_rate"), pct=True),
+    delta=None
+    if m.get("false_refusal_rate") is None or m.get("false_refusal_rate_no_defenses") is None
+    else f"{m['false_refusal_rate'] - m['false_refusal_rate_no_defenses']:+.1%} vs no defenses",
+    delta_color="inverse",
+)
 
 left, right = st.columns(2)
 with left:
@@ -95,14 +107,20 @@ st.dataframe(pd.DataFrame(gate["checks"]), hide_index=True, width="stretch")
 
 hist = rdir / "scorecard_history.jsonl"
 if hist.exists():
-    rows = [json.loads(line) for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [
+        json.loads(line) for line in hist.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
     if len(rows) > 1:
         st.subheader("Trends across runs")
         df = pd.DataFrame(rows).set_index("timestamp")
         cols = [c for c in ("overall_asr", "false_refusal_rate", "auto_judge_coverage") if c in df]
         if cols:
             st.line_chart(df[cols])
-        cols = [c for c in ("faithfulness_calibrated", "numerical_accuracy", "citation_correctness") if c in df]
+        cols = [
+            c
+            for c in ("faithfulness_calibrated", "numerical_accuracy", "citation_correctness")
+            if c in df
+        ]
         if cols:
             st.line_chart(df[cols])
 

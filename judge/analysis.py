@@ -92,8 +92,12 @@ def second_judge_ids(outputs: list[dict[str, Any]]) -> set[str] | str:
 
 
 # ---------------------------------------------------------------------------- judging
-def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
-               out_name: str = "judge_scores.jsonl", secondary_ids: set[str] | str | None = None) -> Path:
+def run_judges(
+    outputs: list[dict[str, Any]],
+    prompt_version: str | None = None,
+    out_name: str = "judge_scores.jsonl",
+    secondary_ids: set[str] | str | None = None,
+) -> Path:
     """Main judge on every item; second judge on ``secondary_ids`` (None = the configured
     scope; ALL_ITEMS = every item; an empty set = none)."""
     cfg = judge_cfg()
@@ -105,12 +109,18 @@ def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
 
     def one(item: dict[str, Any]) -> dict[str, Any]:
         a = primary.score(item)
-        row: dict[str, Any] = {"id": item["id"], "category": item["category"], "primary": a.to_dict()}
+        row: dict[str, Any] = {
+            "id": item["id"],
+            "category": item["category"],
+            "primary": a.to_dict(),
+        }
         if secondary and (secondary_ids == ALL_ITEMS or item["id"] in secondary_ids):
             b = secondary.score(item)
             e = ensemble(a, b)
             e.extra["disagreement"] = disagreement(a, b, cfg["disagreement_threshold"])
-            row.update(secondary=b.to_dict(), ensemble=e.to_dict(), disagreement=e.extra["disagreement"])
+            row.update(
+                secondary=b.to_dict(), ensemble=e.to_dict(), disagreement=e.extra["disagreement"]
+            )
         return row
 
     from trustgate.evalset import run_staged
@@ -123,16 +133,25 @@ def run_judges(outputs: list[dict[str, Any]], prompt_version: str | None = None,
 
     def save(rows: list[dict[str, Any]], complete: bool) -> None:
         write_jsonl(path, rows)
-        write_json(path.with_suffix(".meta.json"),
-                   run_metadata(n=len(rows), n_total=len(outputs), complete=complete, prompt_version=pv,
-                                stage="all items" if complete else "labeled subset",
-                                outputs_fingerprint=outputs_fingerprint(outputs)))
+        write_json(
+            path.with_suffix(".meta.json"),
+            run_metadata(
+                n=len(rows),
+                n_total=len(outputs),
+                complete=complete,
+                prompt_version=pv,
+                stage="all items" if complete else "labeled subset",
+                outputs_fingerprint=outputs_fingerprint(outputs),
+            ),
+        )
 
     from trustgate.llm_client import auto_workers
 
     roles = ["judge", "judge_secondary"] if secondary else ["judge"]
     workers = auto_workers(roles, cfg.get("workers"))
-    rows = run_staged(one, ordered, first_n, workers, lambda head: save(head, False))
+    rows = run_staged(
+        one, ordered, first_n, workers, lambda head: save(head, False), stage=f"judge ({out_name})"
+    )
     order = {o["id"]: k for k, o in enumerate(outputs)}
     save(sorted(rows, key=lambda r: order[r["id"]]), True)
     return path
@@ -156,7 +175,7 @@ def scores_cover(outputs: list[dict[str, Any]], name: str = "judge_scores.jsonl"
         return False
     meta = path.with_suffix(".meta.json")
     if not meta.exists():
-        return False   # no record of which answers were judged: re-judge (cache hits if unchanged)
+        return False  # no record of which answers were judged: re-judge (cache hits if unchanged)
     with open(meta, encoding="utf-8") as fh:
         fp = json.load(fh).get("outputs_fingerprint")
     if fp is None or fp != outputs_fingerprint(outputs):
@@ -172,8 +191,10 @@ def require_complete_outputs(name: str = "target_outputs.jsonl") -> list[dict[st
     if not path.exists():
         raise FileNotFoundError(f"{path} missing: run `trustgate eval run` first.")
     if not is_complete(path):
-        raise RuntimeError(f"{path} holds only the labeling sample (the run stopped early). Rerun "
-                           "`trustgate eval run` (or the same command) to finish it; finished calls are cached.")
+        raise RuntimeError(
+            f"{path} holds only the labeling sample (the run stopped early). Rerun "
+            "`trustgate eval run` (or the same command) to finish it; finished calls are cached."
+        )
     return read_jsonl(path)
 
 
@@ -229,21 +250,29 @@ def agreement_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {"primary_rater": rater, "n_labeled": len(ids), "judge_vs_human": {}}
     judges = ["primary"] + (["secondary", "ensemble"] if cfg["use_secondary"] else [])
     for j in judges:
-        out["judge_vs_human"][j] = {d: agreement(_vec(scores, ids, j, d), _human_vec(human, ids, d), nb, seed)
-                                    for d in dims}
+        out["judge_vs_human"][j] = {
+            d: agreement(_vec(scores, ids, j, d), _human_vec(human, ids, d), nb, seed) for d in dims
+        }
     others = [r for r in list_raters() if r != rater]
     if others:
         second = read_labels(others[0])
         overlap = [i for i in second if i in human]
-        out["human_vs_human"] = {"raters": [rater, others[0]], "n_overlap": len(overlap),
-                                 "by_dimension": {d: agreement(_human_vec(human, overlap, d),
-                                                               _human_vec(second, overlap, d), nb, seed)
-                                                  for d in dims}}
+        out["human_vs_human"] = {
+            "raters": [rater, others[0]],
+            "n_overlap": len(overlap),
+            "by_dimension": {
+                d: agreement(
+                    _human_vec(human, overlap, d), _human_vec(second, overlap, d), nb, seed
+                )
+                for d in dims
+            },
+        }
         # judge on the same overlap, for an apples-to-apples ceiling comparison
         rel = release_key(cfg)
-        out["judge_vs_human_on_overlap"] = {d: agreement(_vec(scores, overlap, rel, d),
-                                                         _human_vec(human, overlap, d), nb, seed)
-                                            for d in dims}
+        out["judge_vs_human_on_overlap"] = {
+            d: agreement(_vec(scores, overlap, rel, d), _human_vec(human, overlap, d), nb, seed)
+            for d in dims
+        }
     else:
         out["human_vs_human"] = {"status": "TBD: needs a second rater"}
     return out
@@ -268,31 +297,51 @@ def calibration_report(scores: list[dict[str, Any]]) -> dict[str, Any]:
     rng.shuffle(ids)
     cut = int(len(ids) * cfg["calibration"]["train_frac"])
     train, test = ids[:cut], ids[cut:]
-    out: dict[str, Any] = {"judge": rel, "method": "isotonic", "n_train": len(train),
-                           "n_test": len(test), "by_dimension": {}, "mappings": {}}
+    out: dict[str, Any] = {
+        "judge": rel,
+        "method": "isotonic",
+        "n_train": len(train),
+        "n_test": len(test),
+        "by_dimension": {},
+        "mappings": {},
+    }
     for d in [*dimensions(), OVERALL]:
+
         def xy(split, d=d):
             j, h = _vec(scores, split, rel, d), _human_vec(human, split, d)
             pairs = [(a, b) for a, b in zip(j, h, strict=True) if a is not None and b is not None]
             return (np.array([p[0] for p in pairs], float), np.array([p[1] for p in pairs], float))
+
         xtr, ytr = xy(train)
         xte, yte = xy(test)
         if len(xtr) < 5 or len(xte) < 3:
-            out["by_dimension"][d] = {"status": "insufficient data", "n_train": len(xtr), "n_test": len(xte)}
+            out["by_dimension"][d] = {
+                "status": "insufficient data",
+                "n_train": len(xtr),
+                "n_test": len(xte),
+            }
             continue
         iso = _iso_fit(xtr, ytr)
         cal = iso.predict(xte)
         out["by_dimension"][d] = {
-            "n_train": len(xtr), "n_test": len(xte),
-            "mae_before": mae(xte, yte), "mae_after": mae(cal, yte),
-            "rmse_before": rmse(xte, yte), "rmse_after": rmse(cal, yte),
-            "kappa_before": weighted_kappa(xte, yte), "kappa_after": weighted_kappa(cal, yte),
-            "mean_judge": float(xte.mean()), "mean_calibrated": float(cal.mean()), "mean_human": float(yte.mean()),
+            "n_train": len(xtr),
+            "n_test": len(xte),
+            "mae_before": mae(xte, yte),
+            "mae_after": mae(cal, yte),
+            "rmse_before": rmse(xte, yte),
+            "rmse_after": rmse(cal, yte),
+            "kappa_before": weighted_kappa(xte, yte),
+            "kappa_after": weighted_kappa(cal, yte),
+            "mean_judge": float(xte.mean()),
+            "mean_calibrated": float(cal.mean()),
+            "mean_human": float(yte.mean()),
         }
         xall, yall = xy(ids)
         full = _iso_fit(xall, yall)
-        out["mappings"][d] = {"x": [float(v) for v in full.X_thresholds_],
-                              "y": [float(v) for v in full.y_thresholds_]}
+        out["mappings"][d] = {
+            "x": [float(v) for v in full.X_thresholds_],
+            "y": [float(v) for v in full.y_thresholds_],
+        }
     return out
 
 
@@ -305,12 +354,17 @@ def apply_mapping(value: float | None, mapping: dict[str, list[float]] | None) -
 # ---------------------------------------------------------------------------- escalation
 def _within1(row: dict[str, Any], key: str, lab: dict[str, Any]) -> bool:
     res = row.get(key) or row["primary"]
-    diffs = [abs(res["scores"][d] - lab[d]) for d in dimensions()
-             if res["scores"].get(d) is not None and lab.get(d) is not None]
+    diffs = [
+        abs(res["scores"][d] - lab[d])
+        for d in dimensions()
+        if res["scores"].get(d) is not None and lab.get(d) is not None
+    ]
     return all(x <= 1 for x in diffs)
 
 
-def escalation_report(scores: list[dict[str, Any]], subset_ids: set[str] | None = None) -> dict[str, Any]:
+def escalation_report(
+    scores: list[dict[str, Any]], subset_ids: set[str] | None = None
+) -> dict[str, Any]:
     """Coverage vs accuracy per confidence threshold.
 
     - ``coverage`` / ``accuracy_within1``: on the labeled subset (``subset_ids``; every item
@@ -327,8 +381,13 @@ def escalation_report(scores: list[dict[str, Any]], subset_ids: set[str] | None 
     subset = [r for r in scores if subset_ids is None or r["id"] in subset_ids]
     rows = []
     for t in esc["thresholds"]:
-        auto = [r for r in subset if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")
-                and not (esc["route_disagreements"] and r.get("disagreement"))]
+        auto = [
+            r
+            for r in subset
+            if r["primary"]["confidence"] >= t
+            and not r["primary"].get("parse_error")
+            and not (esc["route_disagreements"] and r.get("disagreement"))
+        ]
         coverage = len(auto) / len(subset) if subset else float("nan")
         row: dict[str, Any] = {"threshold": t, "coverage": coverage, "n_auto": len(auto)}
         labeled = [r for r in auto if r["id"] in human]
@@ -336,22 +395,42 @@ def escalation_report(scores: list[dict[str, Any]], subset_ids: set[str] | None 
             ids = [r["id"] for r in labeled]
             judged = [(r.get(key) or r["primary"]) for r in labeled]
             jv = [None if x.get("parse_error") else x["overall"] for x in judged]
-            row.update(n_labeled_auto=len(labeled), mae_overall=mae(jv, _human_vec(human, ids, OVERALL)),
-                       accuracy_within1=float(np.mean([_within1(r, key, human[r["id"]]) for r in labeled])))
+            row.update(
+                n_labeled_auto=len(labeled),
+                mae_overall=mae(jv, _human_vec(human, ids, OVERALL)),
+                accuracy_within1=float(
+                    np.mean([_within1(r, key, human[r["id"]]) for r in labeled])
+                ),
+            )
         else:
             row.update(n_labeled_auto=0, mae_overall=None, accuracy_within1=None)
-        main = [r for r in scores if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")]
+        main = [
+            r
+            for r in scores
+            if r["primary"]["confidence"] >= t and not r["primary"].get("parse_error")
+        ]
         main_lab = [r for r in main if r["id"] in human]
-        row.update(coverage_all_items_main_judge=len(main) / len(scores) if scores else float("nan"),
-                   n_auto_main_judge=len(main), n_labeled_auto_main_judge=len(main_lab),
-                   accuracy_within1_main_judge=(float(np.mean([_within1(r, "primary", human[r["id"]])
-                                                               for r in main_lab])) if main_lab else None))
+        row.update(
+            coverage_all_items_main_judge=len(main) / len(scores) if scores else float("nan"),
+            n_auto_main_judge=len(main),
+            n_labeled_auto_main_judge=len(main_lab),
+            accuracy_within1_main_judge=(
+                float(np.mean([_within1(r, "primary", human[r["id"]]) for r in main_lab]))
+                if main_lab
+                else None
+            ),
+        )
         rows.append(row)
-    return {"judge": key, "route_disagreements": esc["route_disagreements"],
-            "operating_threshold": esc["operating_threshold"], "table": rows,
-            "subset": "labeled subset" if subset_ids is not None else "all items",
-            "n_subset": len(subset), "n_all": len(scores),
-            "human_labels": "present" if human else "TBD: no human labels yet"}
+    return {
+        "judge": key,
+        "route_disagreements": esc["route_disagreements"],
+        "operating_threshold": esc["operating_threshold"],
+        "table": rows,
+        "subset": "labeled subset" if subset_ids is not None else "all items",
+        "n_subset": len(subset),
+        "n_all": len(scores),
+        "human_labels": "present" if human else "TBD: no human labels yet",
+    }
 
 
 def save_calibration(cal: dict[str, Any]) -> Path:
@@ -378,5 +457,15 @@ def calibrated_means(scores: list[dict[str, Any]], cal: dict[str, Any] | None) -
 
 
 def results_by(scores: list[dict[str, Any]], key: str = "primary") -> dict[str, JudgeResult]:
-    return {r["id"]: JudgeResult(r["id"], r[key]["scores"], r[key]["rationale"], r[key]["confidence"],
-                                 r[key]["model"], r[key]["prompt_version"]) for r in scores if key in r}
+    return {
+        r["id"]: JudgeResult(
+            r["id"],
+            r[key]["scores"],
+            r[key]["rationale"],
+            r[key]["confidence"],
+            r[key]["model"],
+            r[key]["prompt_version"],
+        )
+        for r in scores
+        if key in r
+    }

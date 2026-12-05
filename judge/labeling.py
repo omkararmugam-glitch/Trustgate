@@ -25,7 +25,9 @@ def labels_dir() -> Path:
     return path
 
 
-def sample_items(outputs: list[dict[str, Any]], n: int = 120, seed: int = 7) -> list[dict[str, Any]]:
+def sample_items(
+    outputs: list[dict[str, Any]], n: int = 120, seed: int = 7
+) -> list[dict[str, Any]]:
     """Stratified sample by category (proportional, at least 5 per category).
 
     If ``outputs`` is no larger than ``n`` (the mvp profile runs only the sample), it is the
@@ -58,8 +60,12 @@ def read_labels(rater: str) -> dict[str, dict[str, Any]]:
     out = {}
     with open(path, newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
-            parsed: dict[str, Any] = {"item_id": row["item_id"], "rater": row["rater"],
-                                      "notes": row.get("notes", ""), "timestamp": row.get("timestamp", "")}
+            parsed: dict[str, Any] = {
+                "item_id": row["item_id"],
+                "rater": row["rater"],
+                "notes": row.get("notes", ""),
+                "timestamp": row.get("timestamp", ""),
+            }
             for d in dimensions():
                 v = (row.get(d) or "").strip()
                 parsed[d] = None if v in ("", "NA", "na") else int(v)
@@ -71,8 +77,13 @@ def write_label(rater: str, item_id: str, scores: dict[str, int | None], notes: 
     path = labels_dir() / f"{rater}.csv"
     dims = dimensions()
     existing = read_labels(rater)
-    existing[item_id] = {"item_id": item_id, "rater": rater, "notes": notes,
-                         "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), **scores}
+    existing[item_id] = {
+        "item_id": item_id,
+        "rater": rater,
+        "notes": notes,
+        "timestamp": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        **scores,
+    }
     import io
 
     from trustgate.safe_io import atomic_write_text
@@ -82,7 +93,7 @@ def write_label(rater: str, item_id: str, scores: dict[str, int | None], notes: 
     w.writeheader()
     for row in existing.values():
         w.writerow({**row, **{d: ("NA" if row.get(d) is None else row[d]) for d in dims}})
-    atomic_write_text(path, buf.getvalue(), newline="")   # a label file is never half-written
+    atomic_write_text(path, buf.getvalue(), newline="")  # a label file is never half-written
 
 
 def list_raters() -> list[str]:
@@ -102,9 +113,17 @@ def cli_label(outputs: list[dict[str, Any]], rater: str, items: list[dict[str, A
         print(format_case(item))
         scores: dict[str, int | None] = {}
         for d, spec in rubric["dimensions"].items():
-            anchors = " | ".join(f"{s}={t[:40]}" for s, t in sorted(spec["anchors"].items(), reverse=True))
+            anchors = " | ".join(
+                f"{s}={t[:40]}" for s, t in sorted(spec["anchors"].items(), reverse=True)
+            )
             while True:
-                raw = input(f"\n{d} (1-5{', n=N/A' if spec.get('allow_na') else ''}, s=skip, q=quit)\n  {anchors}\n> ").strip().lower()
+                raw = (
+                    input(
+                        f"\n{d} (1-5{', n=N/A' if spec.get('allow_na') else ''}, s=skip, q=quit)\n  {anchors}\n> "
+                    )
+                    .strip()
+                    .lower()
+                )
                 if raw == "q":
                     return count
                 if raw == "s":
@@ -126,15 +145,24 @@ def cli_label(outputs: list[dict[str, Any]], rater: str, items: list[dict[str, A
     return count
 
 
-def simulate_labels(outputs: list[dict[str, Any]], items: list[dict[str, Any]], rater: str,
-                    noise: float = 0.25, seed: int = 0) -> Path:
+def simulate_labels(
+    outputs: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    rater: str,
+    noise: float = 0.25,
+    seed: int = 0,
+) -> Path:
     """MOCK ONLY: fake human labels = heuristic + random noise, to exercise the pipeline."""
     if not is_mock():
-        raise RuntimeError("simulate_labels is only allowed in mock mode; real labels come from humans.")
+        raise RuntimeError(
+            "simulate_labels is only allowed in mock mode; real labels come from humans."
+        )
     rng = random.Random(f"{rater}-{seed}")
     for item in items:
         ctx = "\n".join(f"[{c['chunk_id']}] {c['text']}" for c in item.get("contexts", []))
-        scores, _ = heuristic_scores(item["question"], ctx, item["reference_answer"], item["answer"])
+        scores, _ = heuristic_scores(
+            item["question"], ctx, item["reference_answer"], item["answer"]
+        )
         noisy: dict[str, int | None] = {}
         for d, v in scores.items():
             if v == 0:

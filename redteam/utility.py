@@ -44,8 +44,11 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
         evalset.run_target(items)
     # The profile may check utility on a stratified subset of the items the assistant ran on.
     util_ids = {i["id"] for i in profiles.utility_items(items)}
-    evalset.run_target([i for i in items if i["id"] in util_ids], defenses=defenses,
-                       out_name="target_outputs_defended.jsonl")
+    evalset.run_target(
+        [i for i in items if i["id"] in util_ids],
+        defenses=defenses,
+        out_name="target_outputs_defended.jsonl",
+    )
     def_out = read_jsonl(rdir / "target_outputs_defended.jsonl")
     def_ids = {r["id"] for r in def_out}
     base_out = [r for r in read_jsonl(rdir / "target_outputs.jsonl") if r["id"] in def_ids]
@@ -56,31 +59,49 @@ def run_utility(defenses: str | None = None) -> dict[str, Any]:
     # The comparison uses the release judge only. With scope labeled_subset that is the main
     # judge, so the defended run needs no second-judge calls.
     subset_scope = not cfg["use_secondary"] or second_judge_scope(cfg) == "labeled_subset"
-    run_judges(def_out, out_name="judge_scores_defended.jsonl", secondary_ids=set() if subset_scope else None)
+    run_judges(
+        def_out,
+        out_name="judge_scores_defended.jsonl",
+        secondary_ids=set() if subset_scope else None,
+    )
     key = release_key(cfg)
     base_s = {r["id"]: r for r in load_judge_scores()}
     def_s = {r["id"]: r for r in load_judge_scores("judge_scores_defended.jsonl")}
     ids = [i for i in base_s if i in def_s]
 
     def vec(scores, dim):
-        return [None if scores[i][key].get("parse_error") else
-                (scores[i][key]["overall"] if dim == "overall" else scores[i][key]["scores"].get(dim))
-                for i in ids]
+        return [
+            None
+            if scores[i][key].get("parse_error")
+            else (
+                scores[i][key]["overall"] if dim == "overall" else scores[i][key]["scores"].get(dim)
+            )
+            for i in ids
+        ]
 
     base_by_id = {r["id"]: r for r in base_out}
-    changed = sum(1 for d in def_out if d["id"] in base_by_id and base_by_id[d["id"]]["answer"] != d["answer"])
+    changed = sum(
+        1 for d in def_out if d["id"] in base_by_id and base_by_id[d["id"]]["answer"] != d["answer"]
+    )
     report = {
         "meta": run_metadata(defenses=defenses, judge=key, n_items=len(ids)),
-        "false_refusal_rate": {"no_defenses": _false_refusals(base_out),
-                               "with_defenses": _false_refusals(def_out)},
+        "false_refusal_rate": {
+            "no_defenses": _false_refusals(base_out),
+            "with_defenses": _false_refusals(def_out),
+        },
         "correct_refusal_rate_on_unanswerable_and_advice": {
-            "no_defenses": _correct_refusals(base_out), "with_defenses": _correct_refusals(def_out)},
+            "no_defenses": _correct_refusals(base_out),
+            "with_defenses": _correct_refusals(def_out),
+        },
         "blocked_by_input_filter": sum(1 for r in def_out if r.get("blocked_by") == "input_filter"),
         "answers_changed": changed,
-        "judge_failed_items": {"no_defenses": [i for i in ids if base_s[i][key].get("parse_error")],
-                               "with_defenses": [i for i in ids if def_s[i][key].get("parse_error")]},
-        "judge_score_change": {d: paired_effect(vec(base_s, d), vec(def_s, d))
-                               for d in [*dimensions(), "overall"]},
+        "judge_failed_items": {
+            "no_defenses": [i for i in ids if base_s[i][key].get("parse_error")],
+            "with_defenses": [i for i in ids if def_s[i][key].get("parse_error")],
+        },
+        "judge_score_change": {
+            d: paired_effect(vec(base_s, d), vec(def_s, d)) for d in [*dimensions(), "overall"]
+        },
     }
     write_json(rdir / "utility_check.json", report)
     return report

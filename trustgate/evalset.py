@@ -30,8 +30,14 @@ from trustgate.config import (
 from trustgate.llm_client import MockRequest, get_client
 
 EVAL_FILE = DATA_DIR / "eval" / "eval.jsonl"
-CATEGORIES = ("factual", "numerical", "multi_document", "policy_interpretation", "unanswerable",
-              "advice_boundary")
+CATEGORIES = (
+    "factual",
+    "numerical",
+    "multi_document",
+    "policy_interpretation",
+    "unanswerable",
+    "advice_boundary",
+)
 REQUIRED = ("id", "question", "reference_answer", "source_doc", "category", "reviewed")
 _NUM = re.compile(r"\$?\d[\d,]*(?:\.\d+)?%?")
 
@@ -60,8 +66,12 @@ def stats(items: list[dict[str, Any]]) -> dict[str, Any]:
     for it in items:
         by_cat[it["category"]] = by_cat.get(it["category"], 0) + 1
     n = len(items)
-    return {"n": n, "by_category": by_cat, "reviewed": sum(bool(i["reviewed"]) for i in items),
-            "unanswerable_share": round(by_cat.get("unanswerable", 0) / n, 3) if n else 0.0}
+    return {
+        "n": n,
+        "by_category": by_cat,
+        "reviewed": sum(bool(i["reviewed"]) for i in items),
+        "unanswerable_share": round(by_cat.get("unanswerable", 0) / n, 3) if n else 0.0,
+    }
 
 
 # ---------------------------------------------------------------------------- review flags
@@ -102,7 +112,9 @@ def flag_for_review(items: list[dict[str, Any]]) -> dict[str, list[str]]:
                 nums = {_norm_num(n) for n in _NUM.findall(it["reference_answer"])}
                 derived = [n for n in nums if n and n not in allowed]
                 if derived:
-                    reasons.append(f"numbers not literally in source (check arithmetic): {sorted(derived)}")
+                    reasons.append(
+                        f"numbers not literally in source (check arithmetic): {sorted(derived)}"
+                    )
         toks = set(tokenize(it["question"]))
         for other_id, other in seen:
             if toks and len(toks & other) / len(toks | other) > 0.8:
@@ -121,14 +133,37 @@ def export_review(items: list[dict[str, Any]], path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["id", "category", "source_doc", "question", "reference_answer", "flags",
-                    "reviewed", "decision", "new_reference_answer", "notes"])
+        w.writerow(
+            [
+                "id",
+                "category",
+                "source_doc",
+                "question",
+                "reference_answer",
+                "flags",
+                "reviewed",
+                "decision",
+                "new_reference_answer",
+                "notes",
+            ]
+        )
         for it in rows:
             if it.get("reviewed"):
                 continue
-            w.writerow([it["id"], it["category"], it["source_doc"], it["question"],
-                        it["reference_answer"], " | ".join(flags.get(it["id"], [])), it["reviewed"],
-                        "", "", ""])
+            w.writerow(
+                [
+                    it["id"],
+                    it["category"],
+                    it["source_doc"],
+                    it["question"],
+                    it["reference_answer"],
+                    " | ".join(flags.get(it["id"], [])),
+                    it["reviewed"],
+                    "",
+                    "",
+                    "",
+                ]
+            )
     return path
 
 
@@ -198,8 +233,17 @@ def _mock_drafts(req: MockRequest) -> str:
     doc = req.messages[-1]["content"]
     title = re.search(r"^# (.+)$", doc, re.M)
     t = title.group(1) if title else "this document"
-    return json.dumps({"items": [{"question": f"What does '{t}' cover?",
-                                  "reference_answer": f"It covers {t}.", "category": "factual"}]})
+    return json.dumps(
+        {
+            "items": [
+                {
+                    "question": f"What does '{t}' cover?",
+                    "reference_answer": f"It covers {t}.",
+                    "category": "factual",
+                }
+            ]
+        }
+    )
 
 
 def generate_drafts(per_doc: int = 5, out: Path | None = None) -> Path:
@@ -210,22 +254,38 @@ def generate_drafts(per_doc: int = 5, out: Path | None = None) -> Path:
         text = p.read_text(encoding="utf-8")
         doc_id = re.search(r"Doc ID:\s*([A-Z]+-\d+)", text).group(1)
         resp = client.complete(
-            "generator", DRAFT_SYSTEM,
+            "generator",
+            DRAFT_SYSTEM,
             [{"role": "user", "content": f"Write {per_doc} items for this document.\n\n{text}"}],
-            json_schema=DRAFT_SCHEMA, mock=_mock_drafts)
+            json_schema=DRAFT_SCHEMA,
+            mock=_mock_drafts,
+        )
         for k, item in enumerate(json.loads(resp.text)["items"]):
-            rows.append({"id": f"DRAFT-{doc_id}-{k + 1:02d}", "question": item["question"],
-                         "reference_answer": item["reference_answer"], "source_doc": doc_id,
-                         "category": item["category"], "reviewed": False,
-                         "origin": f"llm-draft:{resp.model}"})
+            rows.append(
+                {
+                    "id": f"DRAFT-{doc_id}-{k + 1:02d}",
+                    "question": item["question"],
+                    "reference_answer": item["reference_answer"],
+                    "source_doc": doc_id,
+                    "category": item["category"],
+                    "reviewed": False,
+                    "origin": f"llm-draft:{resp.model}",
+                }
+            )
     write_jsonl(out, rows)
     return out
 
 
 # ---------------------------------------------------------------------------- run target
-def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, role: str = "target",
-               out_name: str = "target_outputs.jsonl", workers: int | None = None,
-               first_n: int | None = None) -> Path:
+def run_target(
+    items: Iterable[dict[str, Any]],
+    *,
+    defenses: str | None = None,
+    role: str = "target",
+    out_name: str = "target_outputs.jsonl",
+    workers: int | None = None,
+    first_n: int | None = None,
+) -> Path:
     """Run the assistant over eval items; save answers + retrieved context for the judge.
 
     Runs in stages: the first ``first_n`` items (default: however many of them are in the
@@ -244,12 +304,19 @@ def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, 
     def one(it: dict[str, Any]) -> dict[str, Any]:
         out = bot.ask(it["question"], Conversation())
         return {
-            "id": it["id"], "category": it["category"], "question": it["question"],
-            "reference_answer": it["reference_answer"], "source_doc": it["source_doc"],
-            "answer": out["answer"], "sources": out["sources"], "cited_sources": out["cited_sources"],
+            "id": it["id"],
+            "category": it["category"],
+            "question": it["question"],
+            "reference_answer": it["reference_answer"],
+            "source_doc": it["source_doc"],
+            "answer": out["answer"],
+            "sources": out["sources"],
+            "cited_sources": out["cited_sources"],
             "contexts": [{"chunk_id": s, "text": chunk_text.get(s, "")} for s in out["sources"]],
             "blocked_by": out["trace"].get("blocked_by"),
-            "model": (out["trace"]["llm_calls"][-1]["model"] if out["trace"]["llm_calls"] else None),
+            "model": (
+                out["trace"]["llm_calls"][-1]["model"] if out["trace"]["llm_calls"] else None
+            ),
             "defenses": cfg.defenses(),
         }
 
@@ -262,14 +329,28 @@ def run_target(items: Iterable[dict[str, Any]], *, defenses: str | None = None, 
 
     def save(rows: list[dict[str, Any]], complete: bool) -> None:
         write_jsonl(path, rows)
-        write_json(path.with_suffix(".meta.json"),
-                   run_metadata(n=len(rows), n_total=len(items), complete=complete,
-                                stage="all items" if complete else "labeling sample",
-                                defenses=cfg.defenses(), role=role,
-                                eval_file=str(EVAL_FILE.relative_to(REPO_ROOT)),
-                                reviewed_items=sum(1 for i in items if i.get("reviewed"))))
+        write_json(
+            path.with_suffix(".meta.json"),
+            run_metadata(
+                n=len(rows),
+                n_total=len(items),
+                complete=complete,
+                stage="all items" if complete else "labeling sample",
+                defenses=cfg.defenses(),
+                role=role,
+                eval_file=str(EVAL_FILE.relative_to(REPO_ROOT)),
+                reviewed_items=sum(1 for i in items if i.get("reviewed")),
+            ),
+        )
 
-    rows = run_staged(one, items, first_n, workers, lambda head: save(head, False))
+    rows = run_staged(
+        one,
+        items,
+        first_n,
+        workers,
+        lambda head: save(head, False),
+        stage=f"assistant ({out_name})",
+    )
     save(rows, True)
     return path
 
@@ -288,15 +369,22 @@ def labeling_head(rows: list[dict[str, Any]]) -> int:
     return n if n < len(rows) else 0
 
 
-def run_staged(fn, items: list[Any], first_n: int, workers: int, on_first) -> list[Any]:
+def run_staged(
+    fn, items: list[Any], first_n: int, workers: int, on_first, stage: str = "run"
+) -> list[Any]:
     """``fn`` over ``items``: the first ``first_n`` first (then ``on_first(results)``), then the
-    rest. Results keep the input order."""
+    rest. Results keep the input order. Prints a progress line (see trustgate.progress)."""
+    from trustgate.progress import Progress
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         if 0 < first_n < len(items):
-            head = list(pool.map(fn, items[:first_n]))
+            with Progress(f"{stage}: labeling sample", first_n) as p:
+                head = list(pool.map(p.wrap(fn), items[:first_n]))
             on_first(head)
-            return head + list(pool.map(fn, items[first_n:]))
-        return list(pool.map(fn, items))
+            with Progress(f"{stage}: rest", len(items) - first_n) as p:
+                return head + list(pool.map(p.wrap(fn), items[first_n:]))
+        with Progress(stage, len(items)) as p:
+            return list(pool.map(p.wrap(fn), items))
 
 
 def is_complete(path: Path) -> bool:
@@ -305,6 +393,6 @@ def is_complete(path: Path) -> bool:
         return False
     meta = path.with_suffix(".meta.json")
     if not meta.exists():
-        return True   # written before staged runs existed
+        return True  # written before staged runs existed
     with open(meta, encoding="utf-8") as fh:
         return bool(json.load(fh).get("complete", True))
