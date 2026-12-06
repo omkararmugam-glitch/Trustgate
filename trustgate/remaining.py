@@ -166,11 +166,28 @@ def full_results_dir() -> Path:
     return RESULTS_DIR / "mock" if is_mock() else RESULTS_DIR
 
 
-def base_estimate(client, profile: str | None, benign_configs: list[str] | None = None):
+def base_estimate(
+    client,
+    profile: str | None,
+    benign_configs: list[str] | None = None,
+    redteam_profile: str | None = None,
+):
+    """The cold-cache estimate plus the opt-in benign rows. ``redteam_profile``: keep only that
+    profile's red-team configurations (lean builds on "full" and narrows the red team)."""
+    from trustgate import profiles
+    from trustgate.config import load_yaml
     from trustgate.estimate import build
 
     est = build(client, profile)
     est["rows"] = [*est["rows"], *_benign_rows(client, est, benign_configs)]
+    if redteam_profile:
+        keep = set(profiles.redteam_runs(load_yaml("redteam.yaml")["runs"], redteam_profile))
+        est["rows"] = [
+            r
+            for r in est["rows"]
+            if not r["phase"].startswith("red team: ")
+            or r["phase"].removeprefix("red team: ") in keep
+        ]
     return est
 
 
@@ -190,7 +207,7 @@ def left_rows(
     if reuse_full_run and full_results_dir() != rdir:
         full = done_shares(full_results_dir(), est)
         for k in shares:
-            if k[0].startswith(("eval run", "judge scoring")):
+            if k[0].startswith(("eval run", "judge scoring", "red team: ")):
                 shares[k] = max(shares[k], full.get(k, 0.0))
     left: list[dict[str, Any]] = []
     for r in est["rows"]:
@@ -351,7 +368,12 @@ def remaining(
         plan = LEAN.load_plan(rdir)
     # Lean runs every eval item and every red-team run, like full; only the plan's stages and
     # the benign configurations differ. (Building with "lean" would need the plan itself.)
-    est = base_estimate(client, "full" if lean else name, profiles.benign_configs(name))
+    est = base_estimate(
+        client,
+        "full" if lean else name,
+        profiles.benign_configs(name),
+        redteam_profile=name if lean else None,
+    )
     left = left_rows(est, rdir, client, plan if lean else None, reuse_full_run=lean)
     out = {
         "label": "ESTIMATES, not measurements",

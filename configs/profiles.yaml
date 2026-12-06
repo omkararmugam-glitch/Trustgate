@@ -37,16 +37,18 @@ profiles:
       Finish within about `target_days` of free-tier quota on the main judge's bucket. Every
       eval item and the main/second judge scores are reused from the cache; the utility check
       and the judge bias/robustness tests run on subsets sized by `trustgate --profile lean
-      plan-lean` (saved in results/lean/lean_plan.json with its seed); the benign check runs on
-      baseline and all_defenses only. Lean profile: reduced n, wider confidence intervals.
+      plan-lean` (saved in results/lean/lean_plan.json with its seed); the red team (all
+      attacks) and the benign check run on baseline and all_defenses only, the single-defense
+      ablation is not run; mutator variants and the adaptive attacker stay off (opt-in).
+      Lean profile: reduced n, wider confidence intervals.
     lean: true
     target_days: 2             # main-judge bucket budget, in days at the daily limit
     eval_items: all
     utility_items: plan        # ids chosen by the lean plan (stratified, cached items first)
     bias: plan                 # per-test n chosen by the lean plan; 0 = "not run (lean profile)"
-    redteam:
-      n_attacks: all
-      runs: all
+    redteam:                   # every attack, release-relevant configs only; the single-defense
+      n_attacks: all           # ablation is "not run (lean profile)": run it later with
+      runs: [baseline, all_defenses]   # `--profile lean redteam run --missing` (cache resumes)
     benign_configs: [baseline, all_defenses]
     skip_bias: false
     results_subdir: lean

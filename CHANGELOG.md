@@ -18,10 +18,19 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   all_defenses, 'none' = baseline). Default unchanged (every run). With `--no-judge`, blocked
   items no longer produce an answered-correctly rate.
 - `estimate`: red-team criterion calls are counted on the red-team judge's bucket.
+- FINDINGS block: no longer crashes when the variants or adaptive section holds only a status.
 - verify-claims: fixed wording such as "50/50" is stripped before traced values, so a traced
   "0" can no longer split it into an untraced number.
 
 ### Added
+- Lean profile red team: every attack, on `baseline` and `all_defenses` only. The
+  single-defense ablation is "not run (lean profile)", with the command to run it later, in
+  `redteam_summary.json`, the generated README/FINDINGS/LIMITATIONS blocks and the dashboard.
+  Mutator variants and the adaptive attacker stay off under lean (opt-in). The lean plan and
+  `estimate --remaining` count only the lean configurations, and treat red-team runs saved by
+  the full run as cache hits.
+- `redteam run --configs a,b` (aliases as for benign) and `redteam run --missing` (every
+  configuration without a results file); both resume from the cache.
 - `lean` run profile (`--profile lean`) and `python -m trustgate plan-lean [--target-days N]`
   (default 2). It sizes the utility check and the judge bias/robustness tests so the main judge's
   bucket needs at most N days at its daily limit, using `estimate --remaining` arithmetic and

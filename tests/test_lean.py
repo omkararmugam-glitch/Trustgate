@@ -398,3 +398,112 @@ def test_cache_probe_builds_exactly_the_compare_request(monkeypatch):
     system, messages = j._pairwise_request(item, "first", "second")
     assert (system, messages) == (seen["system"], seen["messages"])
     assert not j.is_cached_compare(item, "first", "second")  # mock: never cached
+
+
+# ---------------------------------------------------------------------------- lean red team
+ABLATION = ["input_filter", "hardened_prompt", "output_filter", "least_privilege"]
+
+
+def test_lean_red_team_runs_baseline_and_all_defenses_only():
+    from trustgate.config import load_yaml
+
+    runs = load_yaml("redteam.yaml")["runs"]
+    assert list(profiles.redteam_runs(runs, "lean")) == ["baseline", "all_defenses"]
+    assert profiles.get("lean")["redteam"]["n_attacks"] == "all"
+    assert list(profiles.redteam_runs(runs, "full")) == list(runs)
+
+
+def test_plan_records_red_team_scope_and_opt_in_extras_off(lean_env):
+    plan = lean.make_plan(2, write=False, rdir=lean_env, probes=probes())
+    rt = plan["stages"]["redteam"]
+    assert rt["configs"] == ["baseline", "all_defenses"] and rt["not_run_configs"] == ABLATION
+    assert rt["status"] == lean.REDUCED and rt["run_later"].endswith("redteam run --missing")
+    assert {k: v["status"] for k, v in plan["off"].items()} == {
+        "variants": lean.NOT_RUN,
+        "adaptive": lean.NOT_RUN,
+    }
+    text = lean.render(plan)
+    assert "input_filter" in text and "Adaptive attacker: not run (lean profile)" in text
+
+
+def test_lean_estimate_counts_no_ablation_red_team(lean_env):
+    lean.make_plan(2, write=True, rdir=lean_env, probes=probes())
+    r = remaining.remaining(lean_env, "lean")
+    phases = {s["phase"] for b in r["buckets"] for s in b["stages"]}
+    assert {"red team: baseline", "red team: all_defenses"} <= phases
+    assert not any(p.removeprefix("red team: ") in ABLATION for p in phases)
+    full = remaining.remaining(lean_env, "full")
+    assert any(s["phase"] == "red team: input_filter" for b in full["buckets"] for s in b["stages"])
+
+
+def test_ablation_configs_are_not_run_in_the_summary(lean_env):
+    import redteam.analysis as RA
+
+    shutil.copytree(FIXTURE, lean_env, dirs_exist_ok=True)
+    s = RA.build()
+    assert s["lean"]["not_run_configs"] == ABLATION
+    for name in ABLATION:
+        st = s["configs"][name]["status"]
+        assert st.startswith(lean.NOT_RUN) and f"redteam run --configs {name}" in st
+        row = next(a for a in s["ablation"] if a["config"] == name)
+        assert row["benign_false_refusal"]["status"].startswith(lean.NOT_RUN)
+        assert row["utility"]["status"].startswith(lean.NOT_RUN)
+    assert "asr" in s["configs"]["baseline"] and "asr" in s["configs"]["all_defenses"]
+    from scorecard import views as V
+
+    rows = {r["config"]: r for r in V.redteam({"redteam_summary": s})["rows"]}
+    assert rows["input_filter"]["ASR (95% CI)"].startswith(lean.NOT_RUN)
+    trade = {r["config"]: r for r in V.tradeoff({"redteam_summary": s})["rows"]}
+    assert trade["output_filter"]["ASR (95% CI)"].startswith(lean.NOT_RUN)
+
+
+def test_full_profile_still_says_not_yet_measured(tmp_path, monkeypatch):
+    import redteam.analysis as RA
+
+    monkeypatch.setenv("TRUSTGATE_RESULTS_DIR", str(tmp_path))
+    v = RA.config_view("input_filter", ["input_filter"], {})
+    assert v["status"].startswith("not yet measured")
+
+
+def test_docs_mark_ablation_not_run_and_verify(lean_env, repo):
+    import redteam.analysis as RA
+
+    shutil.copytree(FIXTURE, lean_env, dirs_exist_ok=True)
+    plan = lean.make_plan(2, write=True, rdir=lean_env, probes=probes())
+    plan["meta"]["mode"] = "real"
+    (lean_env / lean.PLAN_FILE).write_text(json.dumps(plan), encoding="utf-8")
+    RA.build()
+    R.write_all(rdir=lean_env, root=repo, refuse_mock=False)
+    for doc in ("README.md", "docs/FINDINGS.md"):
+        text = (repo / doc).read_text(encoding="utf-8")
+        assert "| `input_filter` | not run (lean profile): run later with" in text, doc
+    findings = (repo / "docs" / "FINDINGS.md").read_text(encoding="utf-8")
+    assert "Red-team mutator variants: not run (lean profile), opt-in" in findings
+    lim = (repo / "docs" / "LIMITATIONS.md").read_text(encoding="utf-8")
+    assert "red team on `least_privilege`" in lim and "Adaptive attacker (opt-in)" in lim
+    assert "| Red team, all attacks (defense configurations) | 2 | 6 |" in lim
+    r = CL.verify(root=repo)
+    assert r["ok"], r["problems"]
+
+
+def test_run_missing_runs_only_configs_without_results(lean_env, monkeypatch):
+    import redteam.runner as RR
+
+    for n in ("baseline", "all_defenses", "input_filter"):
+        (lean_env / f"redteam_{n}.json").write_text("{}", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(RR, "run_all", lambda names, use_judge=True: seen.append(names) or {})
+    r = CliRunner().invoke(app, ["redteam", "run", "--missing"])
+    assert r.exit_code == 0, r.output
+    assert seen == [["hardened_prompt", "output_filter", "least_privilege"]]
+    CliRunner().invoke(app, ["redteam", "run", "--configs", "output_filter,none"])
+    assert seen[-1] == ["baseline", "output_filter"]
+    r = CliRunner().invoke(app, ["redteam", "run", "--configs", "nope"])
+    assert r.exit_code == 2 and "unknown configuration" in r.output
+
+
+def test_opt_in_extras_warn_under_lean(lean_env, capsys):
+    from trustgate import cli
+
+    cli._lean_opt_in_note("variants")
+    assert "off by default" in capsys.readouterr().out

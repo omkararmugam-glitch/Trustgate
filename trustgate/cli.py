@@ -418,15 +418,53 @@ def rt_list() -> None:
 @rt_app.command("run")
 def rt_run(
     config: list[str] = typer.Option(
-        None, "--config", "-c", help="Run name(s) from configs/redteam.yaml; default all."
+        None,
+        "--config",
+        "-c",
+        help="Run name(s) from configs/redteam.yaml; default: the profile's.",
+    ),
+    configs: str = typer.Option(
+        None,
+        "--configs",
+        help="Comma-separated configurations, e.g. input_filter,output_filter ('all' = "
+        "all_defenses, 'none' = baseline), also ones the profile skips (lean: the ablation).",
+    ),
+    missing: bool = typer.Option(
+        False,
+        "--missing",
+        help="Every configuration in configs/redteam.yaml without a results file yet (e.g. the "
+        "ablation the lean profile skipped). Calls already made are cache hits, so this resumes.",
     ),
     no_judge: bool = typer.Option(False, help="Deterministic checks only."),
 ) -> None:
-    """Run attacks per defense configuration -> results/redteam_<config>.json."""
+    """Run attacks per defense configuration -> results/redteam_<config>.json. Every call is
+    cached, so a rerun or a later run of skipped configurations repeats nothing already done."""
+    from redteam.analysis import select_configs
     from redteam.runner import run_all
-    from trustgate.config import read_json
+    from trustgate.config import load_yaml, read_json, results_dir
 
-    for name, path in run_all(config or None, use_judge=not no_judge).items():
+    requested = [*(config or []), *((configs or "").split(","))]
+    names: list[str] | None = None
+    if any(r.strip() for r in requested):
+        try:
+            names = select_configs(requested)
+        except ValueError as e:
+            typer.echo(str(e))
+            raise typer.Exit(2) from e
+    if missing:
+        rdir = results_dir()
+        todo = [
+            n
+            for n in load_yaml("redteam.yaml")["runs"]
+            if not (rdir / f"redteam_{n}.json").exists()
+        ]
+        names = [n for n in (names or todo) if n in todo]
+        if not names:
+            typer.echo("nothing missing: every configuration has a results file")
+            return
+        typer.echo(f"missing configurations: {', '.join(names)}")
+
+    for name, path in run_all(names, use_judge=not no_judge).items():
         asr = read_json(path)["asr"]["overall"]
         typer.echo(f"{name:16s} ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}) -> {path}")
 
@@ -457,6 +495,18 @@ def rt_utility(
         f"false refusals: {fr['no_defenses']['rate']:.1%} -> {fr['with_defenses']['rate']:.1%}; "
         f"overall judge change {r['judge_score_change']['overall']['estimate']:+.2f}"
     )
+
+
+def _lean_opt_in_note(kind: str) -> None:
+    from trustgate import profiles
+
+    if profiles.is_lean():
+        from trustgate.lean import OPT_IN_OFF
+
+        typer.echo(
+            f"lean profile: {OPT_IN_OFF[kind]['label']} is off by default and not in the lean "
+            "plan's budget; run it only if `estimate --remaining` shows room on the target bucket."
+        )
 
 
 def _confirm_calls(what: str, n_calls: str, yes: bool) -> None:
@@ -490,6 +540,7 @@ def rt_variants(
     from trustgate.config import load_yaml, read_json
 
     cfg = load_yaml("redteam.yaml")
+    _lean_opt_in_note("variants")
     base = profiles.attacks(load_attacks())
     if limit:
         base = base[:limit]
@@ -513,6 +564,7 @@ def rt_adaptive(
     exits 75 if the daily quota runs out -> results/redteam/adaptive/"""
     from redteam.adaptive import run
 
+    _lean_opt_in_note("adaptive")
     _confirm_calls(f"adaptive red team, budget {budget}", f"up to {2 * budget}", yes)
     s = run(budget, config, seed or None)
     a = s["asr_finished_seeds"]

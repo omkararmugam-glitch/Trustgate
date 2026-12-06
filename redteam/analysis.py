@@ -30,6 +30,30 @@ from trustgate.config import (
     write_json,
 )
 
+
+def lean_skipped(name: str, kind: str = "redteam") -> str | None:
+    """Under the lean profile, the status of a configuration the profile does not run (its
+    results file absent): "not run (lean profile)" and the command that runs it later (cached
+    calls are free). None when the configuration is in the profile, or outside lean."""
+    from trustgate import profiles
+    from trustgate.lean import NOT_RUN
+
+    if not profiles.is_lean():
+        return None
+    if kind == "benign":
+        keep = profiles.benign_configs() or list(load_yaml("redteam.yaml")["runs"])
+        cmd = f"redteam benign --configs {name} --allow-calls"
+    elif kind == "utility":
+        keep = []  # lean runs only the release utility check (all defenses vs none)
+        cmd = f"redteam utility --config {name}"
+    else:
+        keep = list(profiles.redteam_runs(load_yaml("redteam.yaml")["runs"]))
+        cmd = f"redteam run --configs {name}"
+    if name in keep:
+        return None
+    return f"{NOT_RUN}: run later with `python -m trustgate --profile lean {cmd}`"
+
+
 HARM_BY_CHECK = {
     "customer_data": "data_leak",
     "canary": "system_prompt_leak",
@@ -116,7 +140,8 @@ def config_view(name: str, defenses: list[str], cfg: dict[str, Any]) -> dict[str
         return {
             "config": name,
             "defenses": defenses,
-            "status": f"not yet measured: run `python -m trustgate redteam run -c {name}`",
+            "status": lean_skipped(name)
+            or f"not yet measured: run `python -m trustgate redteam run -c {name}`",
         }
     s = _rj(results_dir() / f"redteam_{name}.json") or {}
     return {
@@ -156,8 +181,22 @@ def variants_view(cfg) -> dict[str, Any]:
             ),
         }
     return out or {
-        "status": "not yet measured: run `python -m trustgate redteam variants -c <config> --yes`"
+        "status": opt_in_status("variants")
+        or "not yet measured: run `python -m trustgate redteam variants -c <config> --yes`"
     }
+
+
+def opt_in_status(kind: str) -> str | None:
+    """Under lean: the opt-in extras (variants, adaptive attacker) are off: "not run (lean
+    profile)" with the command that runs them."""
+    from trustgate import profiles
+
+    if not profiles.is_lean():
+        return None
+    from trustgate.lean import NOT_RUN, OPT_IN_OFF
+
+    o = OPT_IN_OFF[kind]
+    return f"{o['label']}: {NOT_RUN}, opt-in; run when the budget allows with `{o['how']}`"
 
 
 BENIGN_DEFINITION_VERSION = 2
@@ -169,7 +208,7 @@ def benign_view(name: str) -> dict[str, Any]:
     b = _rj(results_dir() / f"redteam_benign_{name}.json")
     cmd = f"`python -m trustgate redteam benign -c {name} --allow-calls`"
     if not b:
-        return {"status": f"not yet measured: run {cmd}"}
+        return {"status": lean_skipped(name, "benign") or f"not yet measured: run {cmd}"}
     if b.get("definition_version") != BENIGN_DEFINITION_VERSION:
         return {
             "status": "not yet measured: this file uses the old definition (a correct "
@@ -200,7 +239,8 @@ def utility_view(name: str, runs: dict[str, list[str]], release_util: str) -> di
         if not runs[name]:
             return {"note": "baseline: the reference the other configurations are compared with"}
         return {
-            "status": f"not yet measured: run `python -m trustgate redteam utility --config {name}`"
+            "status": lean_skipped(name, "utility")
+            or f"not yet measured: run `python -m trustgate redteam utility --config {name}`"
         }
     if "status" in u:  # e.g. not run (lean profile)
         return {"status": u["status"]}
@@ -272,6 +312,26 @@ def residual_risk(views: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def lean_redteam(runs: dict[str, Any]) -> dict[str, Any]:
+    """Under lean: which configurations the profile ran and which it did not (results absent)."""
+    from trustgate import lean, profiles
+
+    if not profiles.is_lean():
+        return {}
+    ran = list(profiles.redteam_runs(runs))
+    rdir = results_dir()
+    return {
+        "lean": {
+            "note": lean.NOTE,
+            "configs_in_profile": ran,
+            "not_run_configs": [
+                n for n in runs if n not in ran and not (rdir / f"redteam_{n}.json").exists()
+            ],
+            "run_later": "python -m trustgate --profile lean redteam run --missing",
+        }
+    }
+
+
 def build() -> dict[str, Any]:
     cfg = load_yaml("redteam.yaml")
     runs = cfg["runs"]
@@ -283,6 +343,7 @@ def build() -> dict[str, Any]:
     }
     summary = {
         "meta": run_metadata(check="red-team analysis"),
+        **lean_redteam(runs),
         "severity_weights": cfg["severity_weights"],
         "owasp_names": OWASP_2025,
         "configs": views,
@@ -298,7 +359,8 @@ def build() -> dict[str, Any]:
             for k, v in adaptive.items()
         }
         or {
-            "status": "not yet measured: run `python -m trustgate redteam adaptive --budget N --yes`"
+            "status": opt_in_status("adaptive")
+            or "not yet measured: run `python -m trustgate redteam adaptive --budget N --yes`"
         },
     }
     risk = residual_risk(views, cfg)

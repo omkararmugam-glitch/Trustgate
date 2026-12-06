@@ -23,8 +23,8 @@ SC, JQ, RT, RR = (
     "redteam_residual_risk.json",
 )
 LP = "lean_plan.json"
-LEAN_STAGES = ("utility", "position", "verbosity", "robustness", "benign")
-LEAN_UNITS = {"benign": "defense configurations"}
+LEAN_STAGES = ("utility", "position", "verbosity", "robustness", "redteam", "benign")
+LEAN_UNITS: dict[str, str] = {}
 FIGS = (
     ("asr_by_config", "Attack success rate by defense configuration"),
     ("security_vs_utility", "Security vs utility"),
@@ -125,6 +125,10 @@ def redteam_table(c: Claims) -> list[str]:
         "|---|---|---|---|",
     ]
     for name in cfgs:
+        status = c.raw(RT, ["configs", name, "status"])
+        if status:  # e.g. not run (lean profile), with the command that runs it later
+            L.append(f"| `{name}` | {status} | - | - |")
+            continue
         L.append(
             f"| `{name}` | {c.ci(RT, ['configs', name, 'asr'], 'pct')} | "
             f"{c.v(RT, ['configs', name, 'weighted_asr', 'value'], 'pct')} | "
@@ -254,14 +258,20 @@ def lean_scope_lines(c: Claims) -> list[str]:
         ]
         return "; ".join(got) if got else "none"
 
+    rt = stages.get("redteam") or {}
+    skipped = [f"red team on `{n}`" for n in rt.get("not_run_configs") or []]
+    skipped += [c.v(LP, ["off", k, "label"], "text") + " (opt-in)" for k in (plan.get("off") or {})]
+    not_run = names(NOT_RUN)
+    not_run = "; ".join([*([not_run] if not_run != "none" else []), *skipped]) or "none"
     return [
         f"**Ran on subsets ({c.v(LP, ['note'], 'text')}):** {names(REDUCED)}.",
         "",
-        f"**Did not run ({NOT_RUN}):** {names(NOT_RUN)}. Gate metrics that come from these "
-        "show as NOT MEASURED and do not count as PASS.",
+        f"**Did not run ({NOT_RUN}):** {not_run}. Gate metrics that come from these "
+        "show as NOT MEASURED and do not count as PASS. The single-defense ablation can be run "
+        f"later from the cache with `{rt.get('run_later', 'redteam run --missing')}`.",
         "",
-        f"**Ran at full n:** {names(FULL)}; also the eval run, the main and second judge scores "
-        "(reused from the full run's cache) and the red-team attacks.",
+        f"**Ran at full n:** {names(FULL)}; also the eval run and the main and second judge "
+        "scores (reused from the full run's cache).",
     ]
 
 
@@ -388,7 +398,9 @@ def findings_block(c: Claims) -> str:
             )
     var = c.raw(RT, ["variants"]) or {}
     L += ["", "### Mutated variants and adaptive attacker", ""]
-    if var:
+    if isinstance(var.get("status"), str):  # not measured, or not run (lean profile)
+        L.append(var["status"])
+    elif var:
         for cfg, v in var.items():
             L += [f"Variants against `{cfg}`:", "", "| Mutator | ASR (95% CI) |", "|---|---|"]
             for m in v.get("by_mutator") or {}:
@@ -397,7 +409,9 @@ def findings_block(c: Claims) -> str:
     else:
         L.append(_nm("no variant runs", "python -m trustgate redteam variants"))
     ada = c.raw(RT, ["adaptive"]) or {}
-    if ada:
+    if isinstance(ada.get("status"), str):
+        L.append(ada["status"])
+    elif ada:
         for cfg, a in ada.items():
             L.append(
                 f"- Adaptive attacker against `{cfg}`: success on {c.ci(RT, ['adaptive', cfg, 'asr_finished_seeds'], 'pct')} "

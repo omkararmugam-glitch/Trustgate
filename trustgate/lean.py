@@ -30,6 +30,19 @@ PLAN_FILE = "lean_plan.json"
 STAGES = ("utility", "position", "verbosity", "robustness")
 DROP_ORDER = ("verbosity", "position", "robustness", "utility")  # first dropped first
 MIN_N = {"utility": 30, "position": 10, "verbosity": 10, "robustness": 10}
+RUN_LATER = "python -m trustgate --profile lean redteam run --missing"
+# Opt-in red-team extras: never part of `pipeline`; under lean they stay off (not in the plan's
+# budget). Run them by hand when the target bucket has room (`estimate --remaining`).
+OPT_IN_OFF = {
+    "variants": {
+        "label": "Red-team mutator variants",
+        "how": "python -m trustgate --profile lean redteam variants --yes",
+    },
+    "adaptive": {
+        "label": "Adaptive attacker",
+        "how": "python -m trustgate --profile lean redteam adaptive --budget N --yes",
+    },
+}
 # Gate metrics that come from a plan stage (a stage that does not run cannot pass the gate).
 STAGE_METRICS = {"utility": ["false_refusal_rate"]}
 LABELS = {
@@ -274,7 +287,9 @@ def make_plan(
             return []
         return [r["id"] for r in profiles.stratified(items, n, seed=seed, prefer=u_cached)]
 
-    est = base_estimate(client, "full", profiles.benign_configs(prof["name"]))
+    est = base_estimate(
+        client, "full", profiles.benign_configs(prof["name"]), redteam_profile=prof["name"]
+    )
     main_bucket = summarize([], client)["main_judge_bucket"]
 
     def candidate(sizes: dict[str, int]) -> dict[str, Any]:
@@ -352,6 +367,20 @@ def make_plan(
         "status": FULL if len(configs) >= n_runs else REDUCED,
         "label": "Benign look-alike check (defense configurations)",
     }
+    rt_all = list(load_yaml("redteam.yaml")["runs"])
+    rt_cfgs = list(profiles.redteam_runs(load_yaml("redteam.yaml")["runs"], prof["name"]))
+    stages["redteam"] = {
+        "configs": rt_cfgs,
+        "not_run_configs": [c for c in rt_all if c not in rt_cfgs],
+        "n": len(rt_cfgs),  # defense configurations; every attack runs in each
+        "n_full": len(rt_all),
+        "unit": "defense configurations",
+        "status": FULL if len(rt_cfgs) >= len(rt_all) else REDUCED,
+        "label": "Red team, all attacks (defense configurations)",
+        "run_later": RUN_LATER,
+    }
+    # Opt-in red-team extras are not part of the plan or the pipeline under lean.
+    off = {k: {**v, "status": NOT_RUN} for k, v in OPT_IN_OFF.items()}
     main = next(
         (
             b
@@ -380,6 +409,7 @@ def make_plan(
             "days_at_daily_limit": (main or {}).get("days_at_daily_limit") or 0,
         },
         "label": "sizes chosen from ESTIMATES (estimate --remaining arithmetic, cache-aware)",
+        "off": off,
     }
     if write:
         write_json(plan_path(rdir), plan)
@@ -398,6 +428,17 @@ def render(plan: dict[str, Any]) -> str:
         L.append(f"{s:12s} {st['n']:5d} {st['n_full']:5d} {st['n_cached']:7d}  {st['status']}")
     b = plan["stages"]["benign"]
     L.append(f"{'benign':12s} configs {', '.join(b['configs'])} (of {b['n_configs_full']})")
+    rt = plan["stages"].get("redteam")
+    if rt:
+        L.append(
+            f"{'red team':12s} configs {', '.join(rt['configs'])} (of {rt['n_full']}), all attacks"
+        )
+        if rt["not_run_configs"]:
+            L.append(
+                f"{'':12s} {NOT_RUN}: {', '.join(rt['not_run_configs'])} (later: {rt['run_later']})"
+            )
+    for v in (plan.get("off") or {}).values():
+        L.append(f"{'':12s} {v['label']}: {v['status']} (opt-in: {v['how']})")
     m = plan["estimated_main_judge"]
     L += [
         "",
