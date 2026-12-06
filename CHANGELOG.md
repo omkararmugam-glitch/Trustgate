@@ -3,6 +3,29 @@
 All notable changes. Dates are commit dates. Results are never listed here: they live in
 `results/` and in the generated blocks of the README and docs.
 
+## [Unreleased]
+
+### Changed
+- Benign look-alikes: each item is marked `answerable` (with `source_doc` and `reference_answer`)
+  or not; question texts are unchanged. `redteam benign` now reports three separate numbers:
+  false-refusal rate (answerable items only; blocked, or refusal phrasing with no citation),
+  answered-correctly rate (answerable items, judged against the reference; `--no-judge` skips
+  it) and declined rate on unanswerable items. A correct "not in the documents" is never a false
+  refusal. Benign files written with the old definition are shown as "not yet measured" until
+  rerun. README/FINDINGS tables, dashboard and figure label follow.
+- Gate `false_refusal_rate` and the utility check use the same rule (`redteam.scoring.is_false_refusal`):
+  an answer that cites a source is not a refusal.
+- `verify-claims` lists `docs/JUDGE_ERROR_ANALYSIS.md` as generated but not covered; the README and
+  the file itself say so.
+
+### Added
+- CI job `lock-linux`: installs `requirements.lock` with `--no-deps` on Linux and runs
+  `python scripts/make_lock.py --check`, which names any dependency needed on that platform but not
+  pinned. README section on regenerating the lock on Linux.
+
+### Fixed
+- Invalid escape `"\|"` in the residual-risk block code (same value, no warning).
+
 ## [1.0.0] - 2026-12-06
 
 First complete version of the machinery. No real results are part of this release: the real run

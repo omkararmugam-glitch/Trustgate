@@ -33,8 +33,11 @@ that the interpretation addresses them; they are not results.
   `max_category_asr` is driven by single attacks.
 - **Dev-half thresholds with small n are lenient.** The proposal rule uses the dev upper (or
   lower) 95% bound plus a margin; with few items that bound is far from the point estimate.
-- **Benign false refusals include correct "I don't know" answers**, so the rate overstates the
-  cost of a defense. Compare configurations with each other rather than reading the level.
+- **The benign look-alike set is small.** Its false-refusal and answered-correctly rates rest on
+  the answerable look-alikes only, and the declined rate on the unanswerable ones only, so the
+  intervals are wide. A correct "not in the documents" never counts as a false refusal; a
+  false refusal needs refusal phrasing with no citation (or a block), so an evasive answer that
+  cites a chunk is not caught by it and shows up only in the answered-correctly rate.
 - **Sanity check cells can be too small.** The corruption sample is split across four
   corruption types; types with fewer than the configured minimum are reported as "insufficient n".
 - **Latency overhead of the defenses is not measured**: responses are replayed from the disk

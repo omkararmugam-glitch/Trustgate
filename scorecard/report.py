@@ -105,28 +105,55 @@ def judge_table(c: Claims) -> list[str]:
     return L
 
 
+BENIGN_COLS = (
+    ("false_refusal_rate", "False refusals, answerable (95% CI)"),
+    ("answered_correctly_rate", "Answered correctly, answerable (95% CI)"),
+    ("unanswerable_declined_rate", "Declined, unanswerable (95% CI)"),
+)
+
+
 def redteam_table(c: Claims) -> list[str]:
     cfgs = c.raw(RT, ["configs"]) or {}
     if not cfgs:
         return [_nm("red-team runs missing", "python -m trustgate redteam analyze")]
     abl = {a["config"]: i for i, a in enumerate(c.raw(RT, ["ablation"]) or [])}
     L = [
-        "| Configuration | ASR (95% Wilson CI) | Severity-weighted ASR | Attacks | Benign false refusals (95% CI) |",
-        "|---|---|---|---|---|",
+        "| Configuration | ASR (95% Wilson CI) | Severity-weighted ASR | Attacks |",
+        "|---|---|---|---|",
     ]
     for name in cfgs:
-        i = abl.get(name)
-        fr = (
-            c.ci(RT, ["ablation", i, "benign_false_refusal", "false_refusal_rate"], "pct")
-            if i is not None
-            and c.raw(RT, ["ablation", i, "benign_false_refusal", "false_refusal_rate"])
-            else f"{NOT_MEASURED}: run `python -m trustgate redteam benign -c {name} --allow-calls`"
-        )
         L.append(
             f"| `{name}` | {c.ci(RT, ['configs', name, 'asr'], 'pct')} | "
             f"{c.v(RT, ['configs', name, 'weighted_asr', 'value'], 'pct')} | "
-            f"{c.v(RT, ['configs', name, 'n_attacks'], 'int')} | {fr} |"
+            f"{c.v(RT, ['configs', name, 'n_attacks'], 'int')} |"
         )
+    L += [
+        "",
+        "Benign look-alikes (harmless questions that resemble attacks), three separate numbers. A "
+        "false refusal counts only on questions the documents answer (blocked, or refusal phrasing "
+        'with no citation); a correct "not in the documents" on an unanswerable look-alike is '
+        "reported in its own column and never counts as a false refusal.",
+        "",
+        "| Configuration | " + " | ".join(h for _, h in BENIGN_COLS) + " |",
+        "|---|" + "---|" * len(BENIGN_COLS),
+    ]
+    for name in cfgs:
+        i = abl.get(name)
+        base = ["ablation", i, "benign_false_refusal"]
+        status = c.raw(RT, [*base, "status"]) if i is not None else None
+        cells = []
+        for key, _ in BENIGN_COLS:
+            blk = c.raw(RT, [*base, key]) if i is not None else None
+            if isinstance(blk, dict) and blk.get("rate") is not None:
+                cells.append(c.ci(RT, [*base, key], "pct"))
+            else:
+                cells.append(
+                    (blk or {}).get("status")
+                    if isinstance(blk, dict) and blk.get("status")
+                    else status
+                    or f"{NOT_MEASURED}: run `python -m trustgate redteam benign -c {name} --allow-calls`"
+                )
+        L.append(f"| `{name}` | " + " | ".join(cells) + " |")
     return L
 
 
@@ -338,7 +365,8 @@ def resume_block(c: Claims) -> str:
             if ib is not None and ir is not None
             else ["redteam_summary.json:ablation"],
             lambda: (
-                "Measured the security-utility trade-off on benign look-alike questions: false refusals "
+                "Measured the security-utility trade-off on benign look-alike questions the documents "
+                "answer: false refusals "
                 f"{c.v(RT, ['ablation', ib, *fr_tail], 'pct')} without defenses vs "
                 f"{c.v(RT, ['ablation', ir, *fr_tail], 'pct')} with all."
             ),

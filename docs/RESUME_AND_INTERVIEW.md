@@ -80,7 +80,9 @@ not here.
 8. **How do you know defenses didn't just make the assistant useless?** The utility check runs
    the eval set with defenses off and on (false refusals on answerable questions, judge score
    change), and the benign look-alike set measures false refusals on harmless questions that
-   look like attacks.
+   look like attacks. Only look-alikes the documents answer can produce a false refusal; for
+   those I also report whether the answer was correct, and a correct "not in the documents" on
+   an unanswerable look-alike is a separate number, never a false refusal.
 
 9. **What happens when the free-tier quota runs out mid-run?** The client tracks per-minute and
    per-day limits, stops cleanly with exit code 75, and every completed call is already in the

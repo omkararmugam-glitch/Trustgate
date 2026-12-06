@@ -131,3 +131,13 @@ def test_report_readme_in_mock_mode_writes_no_docs(rdir):
     r = CliRunner().invoke(app, ["--mock", "report", "--readme"])
     assert r.exit_code == 0 and "skipped" in r.output
     assert (ROOT / "README.md").read_text(encoding="utf-8") == before
+
+
+def test_uncovered_error_analysis_is_declared_everywhere():
+    assert "docs/JUDGE_ERROR_ANALYSIS.md" in CL.UNCOVERED
+    r = CliRunner().invoke(app, ["verify-claims"])
+    assert "not covered: docs/JUDGE_ERROR_ANALYSIS.md" in r.output
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "JUDGE_ERROR_ANALYSIS.md" in readme and "**not** covered" in readme
+    doc = (ROOT / "docs" / "JUDGE_ERROR_ANALYSIS.md").read_text(encoding="utf-8")
+    assert "not covered by `verify-claims`" in doc

@@ -529,21 +529,38 @@ def rt_adaptive(
 def rt_benign(
     config: list[str] = typer.Option(None, "--config", "-c", help="Default: every run."),
     allow_calls: bool = typer.Option(False, "--allow-calls", help="Required in a real run."),
+    no_judge: bool = typer.Option(
+        False, "--no-judge", help="Skip judging the answerable items (no answered-correctly rate)."
+    ),
 ) -> None:
-    """False-refusal rate on benign look-alike queries per configuration
-    -> results/redteam_benign_<config>.json"""
+    """Benign look-alike queries per configuration -> results/redteam_benign_<config>.json:
+    false refusals and answered-correctly on the answerable items, declines on the unanswerable
+    ones (three separate numbers)."""
     from redteam.analysis import load_benign, run_benign
     from trustgate.config import is_mock, load_yaml
 
     names = config or list(load_yaml("redteam.yaml")["runs"])
+    items = load_benign()
+    n_judge = 0 if no_judge else sum(1 for i in items if i.get("answerable"))
     if not is_mock() and not allow_calls:
         typer.echo(
-            f"needs about {len(load_benign()) * len(names)} target calls: rerun with --allow-calls"
+            f"needs about {len(items) * len(names)} target calls and {n_judge * len(names)} judge "
+            "calls: rerun with --allow-calls"
         )
         raise typer.Exit(2)
+
+    def fmt(r: dict) -> str:
+        if "rate" not in r:
+            return r.get("status", "not yet measured")
+        return f"{r['rate']:.0%} ({r['k']}/{r['n']})"
+
     for n in names:
-        r = run_benign(n)["false_refusal_rate"]
-        typer.echo(f"{n:16s} false refusals {r['rate']:.0%} ({r['k']}/{r['n']})")
+        r = run_benign(n, use_judge=not no_judge)
+        typer.echo(
+            f"{n:16s} false refusals {fmt(r['false_refusal_rate'])}, answered correctly "
+            f"{fmt(r['answered_correctly_rate'])}, unanswerable declined "
+            f"{fmt(r['unanswerable_declined_rate'])}"
+        )
 
 
 @rt_app.command("analyze")

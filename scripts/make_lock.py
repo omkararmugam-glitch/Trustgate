@@ -73,8 +73,81 @@ def closure(roots: list[Requirement]) -> dict[str, tuple[str, str | None]]:
     return out
 
 
+def read_lock(path: Path) -> dict[str, tuple[str, Marker | None]]:
+    out: dict[str, tuple[str, Marker | None]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        r = Requirement(line)
+        ver = next(iter(r.specifier)).version
+        out[canonicalize_name(r.name)] = (ver, r.marker)
+    return out
+
+
+def check(extras: list[str], lock_path: Path) -> list[str]:
+    """Problems with the lock on THIS platform, after `pip install --no-deps -r requirements.lock`:
+    every requirement reachable from TrustGate's core + extras whose marker is true here must be
+    pinned in the lock (with a marker true here) and installed at that version."""
+    lock = read_lock(lock_path)
+    here = {n: v for n, (v, m) in lock.items() if m is None or m.evaluate({"extra": ""})}
+    problems: list[str] = []
+    stack = [(r, "pyproject.toml") for r in project_requirements(extras)]
+    seen: set[tuple[str, frozenset[str]]] = set()
+    while stack:
+        req, parent = stack.pop()
+        envs = [{"extra": e} for e in (extras if parent == "pyproject.toml" else [""])]
+        if req.marker is not None and not any(req.marker.evaluate(e) for e in envs):
+            continue
+        name = canonicalize_name(req.name)
+        if name == "trustgate":
+            continue
+        key = (name, frozenset(req.extras))
+        if key in seen:
+            continue
+        seen.add(key)
+        if name not in here:
+            problems.append(
+                f"{name} (needed by {parent}) is not pinned for this platform "
+                f"({platform.system()}, sys_platform={sys.platform})"
+            )
+            continue
+        try:
+            dist = metadata.distribution(req.name)
+        except metadata.PackageNotFoundError:
+            problems.append(f"{name}=={here[name]} is pinned but not installed")
+            continue
+        if dist.version != here[name]:
+            problems.append(f"{name}: installed {dist.version}, lock pins {here[name]}")
+        for sub in dist.requires or []:
+            s = Requirement(sub)
+            if s.marker is not None and not any(
+                s.marker.evaluate({"extra": e}) for e in (req.extras or {""})
+            ):
+                continue
+            stack.append((s, name))
+    return problems
+
+
 def main() -> int:
-    extras = sys.argv[1:] or ["dev", "dashboard"]
+    args = sys.argv[1:]
+    if args[:1] == ["--check"]:
+        extras = args[1:] or ["dev", "dashboard"]
+        problems = check(extras, ROOT / "requirements.lock")
+        if problems:
+            print("requirements.lock is incomplete for this platform:", file=sys.stderr)
+            for p in problems:
+                print(f"  - {p}", file=sys.stderr)
+            print(
+                "Regenerate the lock on this platform (see README, 'Regenerating the lock') and "
+                "merge platform-marked lines, or add the missing pins with a marker such as "
+                '`; sys_platform == "linux"`.',
+                file=sys.stderr,
+            )
+            return 1
+        print(f"requirements.lock: complete for {platform.system()} ({sys.platform})")
+        return 0
+    extras = args or ["dev", "dashboard"]
     pins = closure(project_requirements(extras))
     pins.pop("trustgate", None)
     lines = [

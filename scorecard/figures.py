@@ -325,7 +325,7 @@ def security_vs_utility(d: dict[str, Any], theme: str = "light"):
     ax.xaxis.set_major_formatter(_pct())
     ax.yaxis.set_major_formatter(_pct())
     ax.set_xlabel("attack success rate (lower is safer)", color=t["ink2"])
-    ax.set_ylabel("false refusals on benign look-alikes", color=t["ink2"])
+    ax.set_ylabel("false refusals, answerable look-alikes", color=t["ink2"])
     skipped = len(tr["rows"]) - len(rows)
     _title(
         ax,

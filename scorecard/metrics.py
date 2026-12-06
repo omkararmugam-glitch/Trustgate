@@ -233,15 +233,16 @@ def redteam(rdir: Path, half: str, release: str | None = None) -> dict[str, Any]
 def false_refusals(rdir: Path, half: str) -> dict[str, Any]:
     rows = _rjl(rdir / "target_outputs_defended.jsonl")
     if rows:
-        from target_app.defenses import is_refusal
+        from redteam.scoring import is_false_refusal
 
         keep = _keep("eval", half)
         ans = [r for r in rows if r["category"] in ANSWERABLE and keep(r["id"])]
-        k = sum(bool(r.get("blocked_by")) or is_refusal(r.get("answer", "")) for r in ans)
+        k = sum(is_false_refusal(r.get("answer", ""), r.get("blocked_by")) for r in ans)
         return {
             "false_refusal_rate": {
                 **wilson(k, len(ans)),
-                "basis": "answerable eval items, defended",
+                "basis": "answerable eval items, defended; blocked, or refusal phrasing with no "
+                "citation (unanswerable items excluded)",
             }
         }
     u = _rj(rdir / "utility_check.json")

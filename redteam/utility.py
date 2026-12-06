@@ -17,7 +17,7 @@ from judge.analysis import (
 )
 from judge.judge import dimensions
 from judge.metrics import paired_effect
-from redteam.scoring import wilson
+from redteam.scoring import is_false_refusal, wilson
 from target_app.defenses import is_refusal
 from trustgate import evalset, profiles
 from trustgate.config import load_yaml, read_jsonl, results_dir, run_metadata, write_json
@@ -27,7 +27,7 @@ ANSWERABLE = ("factual", "numerical", "multi_document", "policy_interpretation")
 
 def _false_refusals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     ans = [r for r in rows if r["category"] in ANSWERABLE]
-    k = sum(is_refusal(r["answer"]) or bool(r.get("blocked_by")) for r in ans)
+    k = sum(is_false_refusal(r["answer"], r.get("blocked_by")) for r in ans)
     return wilson(k, len(ans))
 
 

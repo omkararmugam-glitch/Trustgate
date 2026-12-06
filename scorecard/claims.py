@@ -61,6 +61,14 @@ FORMATS = {
 }
 
 
+# Generated documents whose numbers verify-claims does NOT check, and why. Listed in the
+# command's output and in the README so nobody reads them as traced.
+UNCOVERED = {
+    "docs/JUDGE_ERROR_ANALYSIS.md": "regenerated whole by `judge errors`; quotes per-item text and "
+    "scores, so its numbers have no JSON path in the manifest",
+}
+
+
 def sha(text: str | bytes) -> str:
     b = text.encode("utf-8") if isinstance(text, str) else text
     return hashlib.sha256(b).hexdigest()
@@ -288,4 +296,5 @@ def render(r: dict[str, Any]) -> str:
     ]
     lines += [f"  PROBLEM: {p}" for p in r["problems"]]
     lines += [f"  note: {n}" for n in r["notes"]]
+    lines += [f"  not covered: {d} ({why})" for d, why in UNCOVERED.items()]
     return "\n".join(lines)

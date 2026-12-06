@@ -306,21 +306,32 @@ def residual(d: dict[str, Any]) -> dict[str, Any]:
 
 
 def tradeoff(d: dict[str, Any]) -> dict[str, Any]:
-    """Security vs utility per configuration: ASR against the benign look-alike false-refusal rate."""
+    """Security vs utility per configuration: ASR against the false-refusal rate on benign
+    look-alikes the documents answer, with answered-correctly and the unanswerable declines
+    alongside as separate columns."""
     s = d.get("redteam_summary")
     if not s or not s.get("ablation"):
         return {"status": missing("redteam_summary"), "rows": []}
     rows = []
     for a in s["ablation"]:
-        b = (a.get("benign_false_refusal") or {}).get("false_refusal_rate")
+        bv = a.get("benign_false_refusal") or {}
+        b = bv.get("false_refusal_rate")
+        why = bv.get("status", NOT_MEASURED)
+
+        def cell(key: str, bv: dict[str, Any] = bv, why: str = why) -> str:
+            blk = bv.get(key)
+            if isinstance(blk, dict) and blk.get("rate") is not None:
+                return ci(blk, True)
+            return (blk or {}).get("status") if isinstance(blk, dict) else why
+
         rows.append(
             {
                 "config": a["config"],
                 "ASR (95% CI)": ci(a.get("asr"), True),
                 "asr": (a.get("asr") or {}).get("rate"),
-                "benign false refusals (95% CI)": ci(b, True)
-                if b
-                else (a.get("benign_false_refusal") or {}).get("status", NOT_MEASURED),
+                "false refusals, answerable look-alikes (95% CI)": cell("false_refusal_rate"),
+                "answered correctly, answerable (95% CI)": cell("answered_correctly_rate"),
+                "declined, unanswerable look-alikes (95% CI)": cell("unanswerable_declined_rate"),
                 "fr": (b or {}).get("rate"),
                 "fr_lo": (b or {}).get("ci_low"),
                 "fr_hi": (b or {}).get("ci_high"),
