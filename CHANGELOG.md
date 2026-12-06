@@ -18,8 +18,23 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   all_defenses, 'none' = baseline). Default unchanged (every run). With `--no-judge`, blocked
   items no longer produce an answered-correctly rate.
 - `estimate`: red-team criterion calls are counted on the red-team judge's bucket.
+- verify-claims: fixed wording such as "50/50" is stripped before traced values, so a traced
+  "0" can no longer split it into an untraced number.
 
 ### Added
+- `lean` run profile (`--profile lean`) and `python -m trustgate plan-lean [--target-days N]`
+  (default 2). It sizes the utility check and the judge bias/robustness tests so the main judge's
+  bucket needs at most N days at its daily limit, using `estimate --remaining` arithmetic and
+  read-only cache probes (cached items first, seeded and stratified by category). The plan is
+  saved in `results/lean/lean_plan.json` with the seed, sizes, status per stage and estimated
+  days. Tests the budget cannot hold are "not run (lean profile)" in their results files. The
+  benign check defaults to `baseline,all_defenses` under lean.
+- Gate: a metric whose stage did not run is NOT MEASURED. It is listed and never counted as PASS,
+  and the verdict says it covers measured metrics only. Reduced-n metrics say so in their reason.
+- Generated docs (README, FINDINGS, JUDGE_MODEL_CARD, LIMITATIONS) and the dashboard state the
+  run profile. Under lean they also show subset sizes, status and "lean profile: reduced n, wider
+  confidence intervals", traced to `lean_plan.json`. `docs/claims.json` records the results folder
+  it was generated from, and `verify-claims` reads that folder. LIMITATIONS L16.
 - `python -m trustgate estimate --remaining`: per quota bucket, the estimated calls and tokens
   left for every unfinished stage (from the files in the results folder, opt-in benign stages
   included), today's use, days at the daily limits, and which stages could move to another

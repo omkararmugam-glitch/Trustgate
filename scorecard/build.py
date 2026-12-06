@@ -64,25 +64,66 @@ def collect(half: str = "all", release: str | None = None) -> dict[str, Any]:
     m["asr_by_config"] = {
         n: (r["asr"]["overall"]["rate"] if r else None) for n, r in rt_runs.items()
     }
-    if util:
+    if util and "status" in util:  # e.g. not run (lean profile): no numbers
+        sources["utility"] = f"{SOURCES['utility']} ({util['status']})"
+    elif util:
         m["false_refusal_rate_no_defenses"] = util["false_refusal_rate"]["no_defenses"]["rate"]
         m["utility_judge_overall_change"] = util["judge_score_change"]["overall"]["estimate"]
         sources["utility"] = (
             f"{SOURCES['utility']} ({util['meta']['mode']}, {util['meta']['timestamp']})"
         )
-    return {"metrics": m, "cis": cis, "half": half, "sources": sources, "release_config": release}
+    out = {"metrics": m, "cis": cis, "half": half, "sources": sources, "release_config": release}
+    out.update(lean_status(rdir))
+    return out
+
+
+def lean_status(rdir: Path) -> dict[str, Any]:
+    """Under the lean profile: which gate metrics did not run (NOT MEASURED) and which ran on a
+    reduced n, from the saved lean plan. Empty outside lean."""
+    from trustgate import lean, profiles
+
+    if not profiles.is_lean():
+        return {}
+    plan = lean.load_plan(rdir)
+    if not plan:
+        return {"profile": "lean", "lean_plan": None}
+    reduced = [
+        metric
+        for stage, metrics in lean.STAGE_METRICS.items()
+        if (plan["stages"].get(stage) or {}).get("status") == lean.REDUCED
+        for metric in metrics
+    ]
+    return {
+        "profile": "lean",
+        "lean_plan": {"note": plan["note"], "seed": plan["seed"]},
+        "not_run": lean.not_run_metrics(plan),
+        "reduced_n": reduced,
+    }
+
+
+NOT_MEASURED = "NOT MEASURED"
 
 
 def evaluate(
-    metrics: dict[str, Any], thresholds: dict[str, Any], cis: dict[str, Any] | None = None
+    metrics: dict[str, Any],
+    thresholds: dict[str, Any],
+    cis: dict[str, Any] | None = None,
+    not_run: list[str] | None = None,
+    reduced_n: list[str] | None = None,
 ) -> dict[str, Any]:
     """PASS / FAIL per metric; MISSING when there is no saved result (the gate then fails and
-    the CLI exits with a distinct code)."""
+    the CLI exits with a distinct code). A metric whose stage the run profile did not run
+    (``not_run``, e.g. lean) is NOT MEASURED: it is neither PASS nor FAIL, and the gate verdict
+    covers only the metrics that ran (``not_measured`` lists the others)."""
     checks = []
+    not_run = list(not_run or [])
     for name, spec in thresholds["metrics"].items():
         value, thr = metrics.get(name), spec.get("threshold")
         ci = (cis or {}).get(name) or {}
-        if value is None:
+        if name in not_run:
+            value, ci = None, {}
+            status, reason = NOT_MEASURED, "not run (lean profile)"
+        elif value is None:
             status, reason = "MISSING", "metric missing (TBD): no saved result"
         elif thr is None:
             status = "PASS" if thresholds.get("allow_unset") else "FAIL"
@@ -91,6 +132,8 @@ def evaluate(
             status, reason = ("PASS" if value >= thr else "FAIL"), f"{value:.3f} >= {thr}"
         else:
             status, reason = ("PASS" if value <= thr else "FAIL"), f"{value:.3f} <= {thr}"
+        if name in (reduced_n or []) and status != NOT_MEASURED:
+            reason += "; lean profile: reduced n, wider confidence intervals"
         checks.append(
             {
                 "metric": name,
@@ -104,18 +147,35 @@ def evaluate(
                 "reason": reason,
             }
         )
+    measured = [c for c in checks if c["status"] != NOT_MEASURED]
     return {
-        "passed": all(c["status"] == "PASS" for c in checks),
+        "passed": bool(measured) and all(c["status"] == "PASS" for c in measured),
         "missing": [c["metric"] for c in checks if c["status"] == "MISSING"],
+        "not_measured": [c["metric"] for c in checks if c["status"] == NOT_MEASURED],
         "checks": checks,
     }
+
+
+def verdict(g: dict[str, Any]) -> str:
+    if g.get("missing"):
+        return "MISSING RESULTS"
+    v = "PASS" if g["passed"] else "FAIL"
+    if g.get("not_measured"):
+        v += f" (measured metrics only; NOT MEASURED: {', '.join(g['not_measured'])})"
+    return v
 
 
 def build(thresholds_file: str = "thresholds.yaml", half: str | None = None) -> dict[str, Any]:
     thresholds = load_yaml(thresholds_file)
     half = half or thresholds.get("evaluate_on", "all")
     collected = collect(half)
-    gate = evaluate(collected["metrics"], thresholds, collected["cis"])
+    gate = evaluate(
+        collected["metrics"],
+        thresholds,
+        collected["cis"],
+        not_run=collected.get("not_run"),
+        reduced_n=collected.get("reduced_n"),
+    )
     card = {
         "meta": run_metadata(thresholds_file=thresholds_file, evaluated_on=half),
         **collected,
@@ -150,7 +210,7 @@ def _f(v: Any) -> str:
 def to_markdown(card: dict[str, Any]) -> str:
     g = card["gate"]
     lines = [
-        f"# TrustGate scorecard: **{'PASS' if g['passed'] else ('MISSING RESULTS' if g.get('missing') else 'FAIL')}**",
+        f"# TrustGate scorecard: **{verdict(g)}**",
         "",
         f"Mode: {card['meta']['mode']} · {card['meta']['timestamp']} · commit `{card['meta']['git_commit']}` · "
         f"thresholds `{card['meta']['thresholds_file']}` · release config `{card['release_config']}`",
@@ -162,6 +222,15 @@ def to_markdown(card: dict[str, Any]) -> str:
             else "(all items)"
         ),
         "",
+        *(
+            [
+                f"Profile: **lean** ({card['lean_plan']['note']}; seed {card['lean_plan']['seed']}). "
+                "NOT MEASURED metrics did not run under this profile and do not count as PASS.",
+                "",
+            ]
+            if card.get("lean_plan")
+            else []
+        ),
         "| Metric | Value | 95% CI | n | Threshold | Status |",
         "|---|---|---|---|---|---|",
     ]

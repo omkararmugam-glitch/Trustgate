@@ -99,7 +99,8 @@ def build(client=None, profile: str | None = None) -> dict[str, Any]:
     secondary = bool(jcfg.get("use_secondary", True))
     scope = (jcfg.get("second_judge") or {}).get("scope", "labeled_subset")
     n_second = n if scope == "all" else s["n_second_judge_subset"]
-    b = jcfg.get("bias", {})
+    # judge.yaml's n per test; under lean, the lean plan's (full size until a plan exists)
+    b = {f"n_{k}": v for k, v in profiles.bias_sizes(prof["name"]).items()}
 
     rows: list[dict[str, Any]] = []
 

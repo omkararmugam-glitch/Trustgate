@@ -32,4 +32,23 @@ profiles:
     skip_bias: true
     results_subdir: mvp
 
-seed: 11                       # for the utility and attack subsets (labeling sample: seed 7)
+  lean:
+    description: >-
+      Finish within about `target_days` of free-tier quota on the main judge's bucket. Every
+      eval item and the main/second judge scores are reused from the cache; the utility check
+      and the judge bias/robustness tests run on subsets sized by `trustgate --profile lean
+      plan-lean` (saved in results/lean/lean_plan.json with its seed); the benign check runs on
+      baseline and all_defenses only. Lean profile: reduced n, wider confidence intervals.
+    lean: true
+    target_days: 2             # main-judge bucket budget, in days at the daily limit
+    eval_items: all
+    utility_items: plan        # ids chosen by the lean plan (stratified, cached items first)
+    bias: plan                 # per-test n chosen by the lean plan; 0 = "not run (lean profile)"
+    redteam:
+      n_attacks: all
+      runs: all
+    benign_configs: [baseline, all_defenses]
+    skip_bias: false
+    results_subdir: lean
+
+seed: 11                     # for the utility and attack subsets (labeling sample: seed 7)

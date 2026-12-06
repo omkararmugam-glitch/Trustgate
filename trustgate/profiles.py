@@ -55,10 +55,16 @@ def results_subdir(name: str | None = None) -> str | None:
 
 
 def stratified(
-    rows: list[dict[str, Any]], n: int, key: str = "category", seed: int = 11
+    rows: list[dict[str, Any]],
+    n: int,
+    key: str = "category",
+    seed: int = 11,
+    prefer: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Exactly ``min(n, len(rows))`` rows, allocated to ``key`` groups by largest remainder
-    (every group with rows gets at least one when n allows). Keeps the input order."""
+    (every group with rows gets at least one when n allows). Keeps the input order.
+    ``prefer`` (ids): within each group these are taken first (e.g. items whose calls are
+    already cached), the rest of the group's allocation is drawn at random (seeded)."""
     if n >= len(rows):
         return list(rows)
     groups: dict[Any, list[int]] = {}
@@ -82,7 +88,13 @@ def stratified(
     rng = random.Random(seed)
     picked: set[int] = set()
     for g, ix in sorted(groups.items(), key=lambda kv: str(kv[0])):
-        picked.update(rng.sample(ix, min(alloc[g], len(ix))))
+        k = min(alloc[g], len(ix))
+        if prefer is None:
+            picked.update(rng.sample(ix, k))
+            continue
+        first = [i for i in ix if rows[i].get("id") in prefer][:k]
+        rest = [i for i in ix if i not in first]
+        picked.update(first + rng.sample(rest, k - len(first)))
     return [rows[i] for i in sorted(picked)]
 
 
@@ -121,7 +133,52 @@ def eval_items(items: list[dict[str, Any]], name: str | None = None) -> list[dic
 def utility_items(rows: list[dict[str, Any]], name: str | None = None) -> list[dict[str, Any]]:
     prof = get(name)
     n = prof.get("utility_items", "all")
-    return rows if n in (None, "all") else stratified(rows, int(n), seed=prof["seed"])
+    if n in (None, "all"):
+        return rows
+    if n == "plan":  # lean: the ids the lean plan chose (created on first use)
+        from trustgate import lean
+
+        plan = lean.plan_for(prof["name"])
+        if plan is None:  # another profile is active and no plan was saved: full size
+            return rows
+        ids = set(plan["stages"]["utility"]["ids"])
+        return [r for r in rows if r["id"] in ids]
+    return stratified(rows, int(n), seed=prof["seed"])
+
+
+def is_lean(name: str | None = None) -> bool:
+    return bool(get(name).get("lean", False))
+
+
+def target_days(name: str | None = None) -> float:
+    return float(get(name).get("target_days", 2))
+
+
+def bias_sizes(name: str | None = None) -> dict[str, int]:
+    """n per bias/robustness test: judge.yaml's, or the lean plan's (0 = not run)."""
+    b = load_yaml("judge.yaml")["bias"]
+    full = {
+        "position": int(b["n_position"]),
+        "verbosity": int(b["n_verbosity"]),
+        "self_preference": int(b["n_self_preference"]),
+        "robustness": int(b["n_robustness"]),
+    }
+    prof = get(name)
+    if prof.get("bias") != "plan":
+        return full
+    from trustgate import lean
+
+    plan = lean.plan_for(prof["name"])
+    if plan is None:
+        return full
+    stages = plan["stages"]
+    return {k: (stages[k]["n"] if k in stages else v) for k, v in full.items()}
+
+
+def benign_configs(name: str | None = None) -> list[str] | None:
+    """The profile's default benign configurations, or None (= every run)."""
+    v = get(name).get("benign_configs")
+    return list(v) if v else None
 
 
 def attacks(rows: list[dict[str, Any]], name: str | None = None) -> list[dict[str, Any]]:

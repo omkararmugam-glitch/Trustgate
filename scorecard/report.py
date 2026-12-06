@@ -22,6 +22,9 @@ SC, JQ, RT, RR = (
     "redteam_summary.json",
     "redteam_residual_risk.json",
 )
+LP = "lean_plan.json"
+LEAN_STAGES = ("utility", "position", "verbosity", "robustness", "benign")
+LEAN_UNITS = {"benign": "defense configurations"}
 FIGS = (
     ("asr_by_config", "Attack success rate by defense configuration"),
     ("security_vs_utility", "Security vs utility"),
@@ -201,13 +204,73 @@ def limitations_block(c: Claims) -> str:
         None: f"{NOT_MEASURED}: red-team or main-judge results missing, so which models scored "
         "them cannot be compared yet.",
     }[differ]
-    return "\n".join([*judges_table(c), "", note, "", GENERATED])
+    scope = lean_scope_lines(c)
+    L = [*profile_lines(c), "", *([*scope, ""] if scope else []), *judges_table(c)]
+    return "\n".join([*L, "", note, "", GENERATED])
+
+
+# ---------------------------------------------------------------------------- run profile
+def profile_lines(c: Claims) -> list[str]:
+    """The run profile, and under lean the subset sizes and the reduced-n note, all traced to
+    lean_plan.json (or scorecard.json's run metadata for the other profiles)."""
+    plan = c.load(LP)
+    if not plan:
+        return [f"**Run profile:** `{c.v(SC, ['meta', 'profile'], 'text')}`."]
+    L = [
+        f"**Run profile:** `{c.v(LP, ['profile'], 'text')}`. {c.v(LP, ['note'], 'text')}. "
+        f"Subsets drawn with seed {c.v(LP, ['seed'], 'int')} (stratified by category, cached items "
+        f"first), sized for at most {c.v(LP, ['target_days'], 'text')} days of the main judge's "
+        "daily quota.",
+        "",
+        "| Analysis | n | Full n | Status |",
+        "|---|---|---|---|",
+    ]
+    for st in LEAN_STAGES:
+        if st not in (plan.get("stages") or {}):
+            continue
+        unit = f" ({LEAN_UNITS[st]})" if st in LEAN_UNITS else ""
+        L.append(
+            f"| {c.v(LP, ['stages', st, 'label'], 'text')}{unit} | "
+            f"{c.v(LP, ['stages', st, 'n'], 'int')} | {c.v(LP, ['stages', st, 'n_full'], 'int')} | "
+            f"{c.v(LP, ['stages', st, 'status'], 'text')} |"
+        )
+    return L
+
+
+def lean_scope_lines(c: Claims) -> list[str]:
+    """Which analyses ran on subsets, which at full n and which did not run (lean only)."""
+    from trustgate.lean import FULL, NOT_RUN, REDUCED
+
+    plan = c.load(LP)
+    if not plan:
+        return []
+    stages = plan.get("stages") or {}
+
+    def names(status: str) -> str:
+        got = [
+            c.v(LP, ["stages", k, "label"], "text")
+            for k in LEAN_STAGES
+            if (stages.get(k) or {}).get("status") == status
+        ]
+        return "; ".join(got) if got else "none"
+
+    return [
+        f"**Ran on subsets ({c.v(LP, ['note'], 'text')}):** {names(REDUCED)}.",
+        "",
+        f"**Did not run ({NOT_RUN}):** {names(NOT_RUN)}. Gate metrics that come from these "
+        "show as NOT MEASURED and do not count as PASS.",
+        "",
+        f"**Ran at full n:** {names(FULL)}; also the eval run, the main and second judge scores "
+        "(reused from the full run's cache) and the red-team attacks.",
+    ]
 
 
 # ---------------------------------------------------------------------------- README
 def readme_block(c: Claims) -> str:
     c.block = "readme"
     L = [
+        *profile_lines(c),
+        "",
         "Thresholds were set post hoc on the dev half of a fixed 50/50 split and evaluated on the held-out test half.",
         "",
         *gate_table(c),
@@ -243,7 +306,19 @@ def readme_block(c: Claims) -> str:
 # ---------------------------------------------------------------------------- FINDINGS
 def findings_block(c: Claims) -> str:
     c.block = "findings"
-    L = ["### Release gate", "", *gate_table(c), "", "### Judge agreement", "", *judge_table(c)]
+    L = [
+        "### Run profile",
+        "",
+        *profile_lines(c),
+        "",
+        "### Release gate",
+        "",
+        *gate_table(c),
+        "",
+        "### Judge agreement",
+        "",
+        *judge_table(c),
+    ]
     L += ["", "### Judges by stage", "", *judges_table(c)]
     # bias
     bias = c.raw(JQ, ["bias"]) or {}
@@ -346,6 +421,8 @@ def findings_block(c: Claims) -> str:
 def modelcard_block(c: Claims) -> str:
     c.block = "modelcard"
     L = [
+        *profile_lines(c),
+        "",
         f"Labeled and judged items: {c.v(JQ, ['n_labeled_and_judged'], 'int')}.",
         "",
         *judge_table(c),

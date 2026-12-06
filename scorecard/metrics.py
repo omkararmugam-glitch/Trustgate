@@ -246,7 +246,7 @@ def false_refusals(rdir: Path, half: str) -> dict[str, Any]:
             }
         }
     u = _rj(rdir / "utility_check.json")
-    if u and half == "all":
+    if u and half == "all" and "false_refusal_rate" in u:
         w = u["false_refusal_rate"]["with_defenses"]
         return {
             "false_refusal_rate": {

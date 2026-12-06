@@ -19,10 +19,11 @@ Each limitation, why it matters, and how it would be addressed with more time or
 | L13 | **Mock mode is not evidence**. | The mock target's response to the hardened prompt is hard-coded, so mock ASRs are by construction. | Nothing to fix; mock output is kept out of `docs/` by design and stamped "MOCK" wherever shown. |
 | L14 | **Local type checking blocked on the development machine** (Windows Application Control blocks mypy's compiled dependency). | Type errors are caught only in CI (Linux). | Run mypy in CI (done) or in a dev container. |
 | L15 | **Red-team and benign scoring may use a different judge** (role `redteam_judge`, on its own quota bucket so it does not compete with the main judge). | Only the main judge is validated against the human labels; the red-team success criteria and the benign answered-correctly rate inherit the other model's unmeasured error. | Label a sample of red-team transcripts and benign answers and measure that judge too, or score them with the main judge when quota allows. |
+| L16 | **Lean profile: reduced n, wider confidence intervals** (`--profile lean`). To finish within a couple of days of free-tier quota on the main judge, the utility check and the judge bias/robustness tests run on seeded, category-stratified subsets (cached items first), and the benign check runs on `baseline` and `all_defenses` only. A test the budget cannot hold is "not run (lean profile)". | Smaller n gives wider confidence intervals; subset effects can miss what the full set would show. A gate metric whose stage did not run shows as NOT MEASURED and is not counted as PASS, so a lean PASS covers only the measured metrics. Exactly which analyses ran on subsets, at full n or not at all is listed in the generated block below, from `lean_plan.json`. | Run the default `full` profile when quota allows; the cache makes everything the lean run did free. |
 
-## Judges by stage (generated)
+## Run profile and judges by stage (generated)
 
-Which model scored each stage, read from each stage's results file by `python -m trustgate report --readme`.
+The run profile and, under the lean profile, which analyses ran on subsets, which at full n and which did not run; then which model scored each stage. Read from the results files by `python -m trustgate report --readme`.
 
 <!-- JUDGES:START -->
 not yet measured: generated from results by `python -m trustgate report --readme`

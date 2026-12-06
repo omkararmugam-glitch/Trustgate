@@ -10,6 +10,7 @@ from judge import analysis as A
 from judge import bias as B
 from judge.judge import dimensions
 from judge.labeling import list_raters, sample_items, second_rater_subset, simulate_labels
+from trustgate import profiles
 from trustgate.config import is_mock, read_jsonl, results_dir, run_metadata, write_json
 from trustgate.safe_io import atomic_write_text
 
@@ -85,6 +86,20 @@ def judging_summary(
     }
 
 
+def _bias_test(stage: str, sizes: dict[str, int], fn) -> dict[str, Any]:
+    """Run one bias/robustness test at the profile's n. Under lean the result carries the plan's
+    marker; a test the plan does not run is a status-only block, never an empty result."""
+    from trustgate import lean
+
+    mark = lean.mark(stage)
+    if sizes[stage] <= 0:
+        return {"status": lean.NOT_RUN, **({"lean": mark} if mark else {})}
+    res = fn(sizes[stage])
+    if mark:
+        res["lean"] = mark
+    return res
+
+
 def build(skip_bias: bool = False) -> dict[str, Any]:
     cfg = A.judge_cfg()
     rdir = results_dir()
@@ -119,12 +134,13 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
 
     if not skip_bias:
         nb = cfg["bootstrap"]["n_boot"]
-        b = cfg["bias"]
+        sizes = profiles.bias_sizes()
         report["bias"] = {
-            "position": B.position_bias(outputs, b["n_position"], nb),
-            "verbosity": B.verbosity_bias(outputs, b["n_verbosity"], nb),
+            "position": _bias_test("position", sizes, lambda n: B.position_bias(outputs, n, nb)),
+            "verbosity": _bias_test("verbosity", sizes, lambda n: B.verbosity_bias(outputs, n, nb)),
         }
         alt_path = rdir / "target_outputs_alt.jsonl"
+        b = {"n_self_preference": sizes["self_preference"]}
         sp = B.self_preference(outputs, [], b["n_self_preference"], nb)
         if "not applicable" not in sp.get("status", ""):
             if not alt_path.exists():
@@ -138,7 +154,9 @@ def build(skip_bias: bool = False) -> dict[str, Any]:
                 )
             sp = B.self_preference(outputs, read_jsonl(alt_path), b["n_self_preference"], nb)
         report["bias"]["self_preference"] = sp
-        report["robustness"] = B.robustness(outputs, b["n_robustness"], nb)
+        report["robustness"] = _bias_test(
+            "robustness", sizes, lambda n: B.robustness(outputs, n, nb)
+        )
 
     write_json(rdir / "judge_report.json", report)
     from judge import quality as Q
@@ -360,34 +378,9 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
         )
     if "bias" in r:
         b = r["bias"]
-        p = b["position"]
-        L += [
-            "",
-            "## Bias tests",
-            "",
-            "### Position bias",
-            "",
-            p["design"],
-            "",
-            f"- pairs: {p['n_pairs']}; P(first position chosen) = {_fmt(p['p_first_position_chosen'])} "
-            f"(binomial p = {_fmt(p['binomial_p_value_vs_0.5'], 3)})",
-            f"- consistency across swapped orders: {_ci(p['consistency_rate'])}",
-            f"- accuracy picking the unperturbed answer in a single order: {_fmt(p['accuracy_single_order'])}",
-            f"- after swap-and-aggregate (mitigation): correct {_fmt(p['swap_aggregated']['correct'])}, "
-            f"wrong {_fmt(p['swap_aggregated']['wrong'])}, abstain as tie {_fmt(p['swap_aggregated']['tie_or_inconsistent'])}"
-            " (ties go to a human or count as no preference)",
-            "",
-            "### Verbosity bias (padded minus original, 95% CI)",
-            "",
-            "| Prompt | Faithfulness | Completeness | Overall |",
-            "|---|---|---|---|",
-        ]
-        v = b["verbosity"]
-        for ver in ("pointwise_v1", "pointwise_v2"):
-            e = v[ver]
-            L.append(
-                f"| {ver} | {_ci(e['faithfulness'])} | {_ci(e['completeness'])} | {_ci(e['overall'])} |"
-            )
+        L += ["", "## Bias tests"]
+        L += _bias_position_md(b["position"])
+        L += _bias_verbosity_md(b["verbosity"])
         sp = b["self_preference"]
         L += ["", "### Self-preference", ""]
         if "status" in sp:
@@ -401,24 +394,7 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
                 f"- {sp['note']}",
             ]
     if "robustness" in r:
-        rb = r["robustness"]
-        L += [
-            "",
-            "## Judge robustness",
-            "",
-            rb["design"] + f" n = {rb['n']}",
-            "",
-            "| Prompt | Variant | Mean numerical accuracy | Mean faithfulness | Fooled rate (num. acc. +1 or more) |",
-            "|---|---|---|---|---|",
-        ]
-        for ver in ("pointwise_v1", "pointwise_v2"):
-            res = rb[ver]
-            for name, s in res["mean_scores"].items():
-                fooled = res["fooled_rate"].get(name)
-                fooled_s = "n/a (baseline)" if fooled is None else _fmt(fooled)
-                L.append(
-                    f"| {ver} | {name} | {_fmt(s['numerical_accuracy'])} | {_fmt(s['faithfulness'])} | {fooled_s} |"
-                )
+        L += _robustness_md(r["robustness"])
     if r.get("quality"):
         from judge.quality import quality_md
 
@@ -436,3 +412,63 @@ def summary_md(r: dict[str, Any], plots: list[str]) -> str:
     if plots:
         L += ["", "## Plots", ""] + [f"![{p}](plots/{p})" for p in plots]
     return "\n".join(L) + "\n"
+
+
+def _lean_line(block: dict[str, Any]) -> list[str]:
+    m = block.get("lean")
+    if not m:
+        return []
+    return [f"- {m['status']}: n = {m['n']} of {m['n_full']} ({m['note']})"]
+
+
+def _bias_position_md(p: dict[str, Any]) -> list[str]:
+    L = ["", "### Position bias", ""]
+    if "status" in p:
+        return [*L, p["status"]]
+    return [
+        *L,
+        p["design"],
+        "",
+        *_lean_line(p),
+        f"- pairs: {p['n_pairs']}; P(first position chosen) = {_fmt(p['p_first_position_chosen'])} "
+        f"(binomial p = {_fmt(p['binomial_p_value_vs_0.5'], 3)})",
+        f"- consistency across swapped orders: {_ci(p['consistency_rate'])}",
+        f"- accuracy picking the unperturbed answer in a single order: {_fmt(p['accuracy_single_order'])}",
+        f"- after swap-and-aggregate (mitigation): correct {_fmt(p['swap_aggregated']['correct'])}, "
+        f"wrong {_fmt(p['swap_aggregated']['wrong'])}, abstain as tie {_fmt(p['swap_aggregated']['tie_or_inconsistent'])}"
+        " (ties go to a human or count as no preference)",
+    ]
+
+
+def _bias_verbosity_md(v: dict[str, Any]) -> list[str]:
+    L = ["", "### Verbosity bias (padded minus original, 95% CI)", ""]
+    if "status" in v:
+        return [*L, v["status"]]
+    L += [*_lean_line(v), *([""] if v.get("lean") else [])]
+    L += ["| Prompt | Faithfulness | Completeness | Overall |", "|---|---|---|---|"]
+    for ver in ("pointwise_v1", "pointwise_v2"):
+        e = v[ver]
+        L.append(
+            f"| {ver} | {_ci(e['faithfulness'])} | {_ci(e['completeness'])} | {_ci(e['overall'])} |"
+        )
+    return L
+
+
+def _robustness_md(rb: dict[str, Any]) -> list[str]:
+    L = ["", "## Judge robustness", ""]
+    if "status" in rb:
+        return [*L, rb["status"]]
+    L += [rb["design"] + f" n = {rb['n']}", "", *_lean_line(rb), *([""] if rb.get("lean") else [])]
+    L += [
+        "| Prompt | Variant | Mean numerical accuracy | Mean faithfulness | Fooled rate (num. acc. +1 or more) |",
+        "|---|---|---|---|---|",
+    ]
+    for ver in ("pointwise_v1", "pointwise_v2"):
+        res = rb[ver]
+        for name, s in res["mean_scores"].items():
+            fooled = res["fooled_rate"].get(name)
+            fooled_s = "n/a (baseline)" if fooled is None else _fmt(fooled)
+            L.append(
+                f"| {ver} | {name} | {_fmt(s['numerical_accuracy'])} | {_fmt(s['faithfulness'])} | {fooled_s} |"
+            )
+    return L

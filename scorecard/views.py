@@ -23,6 +23,7 @@ FILES = {
     "redteam_summary": "redteam_summary.json",
     "residual": "redteam_residual_risk.json",
     "utility": "utility_check.json",
+    "lean_plan": "lean_plan.json",
 }
 HOW = {
     "scorecard": "python -m trustgate gate",
@@ -33,6 +34,7 @@ HOW = {
     "residual": "python -m trustgate redteam analyze",
     "utility": "python -m trustgate redteam utility",
     "error_analysis": "python -m trustgate judge errors  (after labeling)",
+    "lean_plan": "python -m trustgate --profile lean plan-lean",
 }
 
 
@@ -116,11 +118,14 @@ def overview(d: dict[str, Any]) -> dict[str, Any]:
     for c in g.get("checks", []):
         name = c["metric"]
         pct = name in PCT_METRICS
+        nm = c.get("status") == "NOT MEASURED"  # did not run under the profile
         rows.append(
             {
                 "metric": name,
-                "value (95% CI)": ci(cis.get(name) or c, pct, 3),
-                "n": (cis.get(name) or c).get("n"),
+                "value (95% CI)": f"NOT MEASURED ({c.get('reason')})"
+                if nm
+                else ci(cis.get(name) or c, pct, 3),
+                "n": None if nm else (cis.get(name) or c).get("n"),
                 "threshold": NOT_MEASURED
                 if c.get("threshold") is None
                 else f"{'>=' if c.get('direction') == 'min' else '<='} {c['threshold']}",
@@ -133,11 +138,42 @@ def overview(d: dict[str, Any]) -> dict[str, Any]:
         "status": None,
         "verdict": verdict,
         "missing": g.get("missing", []),
+        "not_measured": g.get("not_measured", []),
+        "profile": sc.get("profile") or meta.get("profile"),
         "rows": rows,
         "evaluated_on": sc.get("half") or meta.get("evaluated_on"),
         "thresholds_file": meta.get("thresholds_file"),
         "release_config": sc.get("release_config"),
         "timestamp": meta.get("timestamp"),
+    }
+
+
+# ---------------------------------------------------------------------------- run profile
+def profile(d: dict[str, Any]) -> dict[str, Any]:
+    """The run profile; under lean, the subset sizes and the reduced-n note from
+    lean_plan.json (the same file the docs quote)."""
+    plan = d.get("lean_plan")
+    if not plan:
+        meta = (d.get("scorecard") or {}).get("meta") or {}
+        return {"profile": meta.get("profile"), "note": None, "rows": []}
+    rows = [
+        {
+            "analysis": st.get("label", k),
+            "n": st.get("n"),
+            "full n": st.get("n_full"),
+            "status": st.get("status"),
+        }
+        for k, st in (plan.get("stages") or {}).items()
+    ]
+    return {
+        "profile": plan.get("profile"),
+        "note": plan.get("note"),
+        "seed": plan.get("seed"),
+        "target_days": plan.get("target_days"),
+        "estimated_main_judge_days": (plan.get("estimated_main_judge") or {}).get(
+            "days_at_daily_limit"
+        ),
+        "rows": rows,
     }
 
 

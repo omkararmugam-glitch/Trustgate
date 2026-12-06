@@ -290,6 +290,29 @@ class Judge:
         )
         return self.client._cache_get(cache_key(req)) is not None
 
+    def _pairwise_request(self, item: dict[str, Any], answer_a: str, answer_b: str):
+        """(system, messages) exactly as ``compare`` sends them."""
+        system = (
+            (PROMPTS / "pairwise_v1.txt")
+            .read_text(encoding="utf-8")
+            .replace("{rubric}", render_rubric(self.rubric))
+        )
+        base = format_case(item, answer="", use_reference=self.use_reference).rsplit(
+            "<assistant_answer>", 1
+        )[0]
+        case = f"{base}<answer_A>\n{answer_a}\n</answer_A>\n\n<answer_B>\n{answer_b}\n</answer_B>"
+        return system, [{"role": "user", "content": case}]
+
+    def is_cached_compare(self, item: dict[str, Any], answer_a: str, answer_b: str) -> bool:
+        """True if ``compare(item, a, b)`` is a disk-cache hit. Mock: False. Makes no call."""
+        if self.client.mock:
+            return False
+        from trustgate.llm_client import cache_key
+
+        system, messages = self._pairwise_request(item, answer_a, answer_b)
+        req = self.client.build_request(self.role, system, messages, json_schema=PAIRWISE_SCHEMA)
+        return self.client._cache_get(cache_key(req)) is not None
+
     def score(self, item: dict[str, Any], answer: str | None = None) -> JudgeResult:
         """Score one item. ``answer`` overrides item['answer'] (used by bias/robustness tests)."""
         case = format_case(item, answer, self.use_reference)

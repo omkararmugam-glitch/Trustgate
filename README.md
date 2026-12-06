@@ -106,9 +106,18 @@ The default profile uses free-tier Groq models only (assistant `openai/gpt-oss-1
 
 5. Write the "Author's interpretation" sections in [docs/FINDINGS.md](docs/FINDINGS.md) yourself.
 
+### Lean profile: finish within about two days of quota
+
+`--profile lean` trades sample size for time on the main judge's bucket (`openai/gpt-oss-20b`). **Lean profile: reduced n, wider confidence intervals.**
+
+- `python -m trustgate --profile lean plan-lean [--target-days 2]` sizes the utility check and the judge bias/robustness tests so the main judge needs at most the target days at its daily limit. It uses the same arithmetic as `estimate --remaining`. It probes the LLM cache read-only and counts only uncached calls. Utility items are a seeded, category-stratified sample that takes cached items first, and both sides of the comparison use the same items and the same judge. It prints the sizes and the estimated days and saves them, with the seed, in `results/lean/lean_plan.json`.
+- A test the budget cannot hold is dropped in the order verbosity, position, robustness, utility. It is then "not run (lean profile)" in its results file, never a partial block shown as complete. The benign check defaults to `baseline,all_defenses`. Eval answers and main/second-judge scores are reused from the full run's cache.
+- The gate evaluates only metrics that ran. A metric whose stage did not run shows as NOT MEASURED, does not count as PASS, and the verdict says the PASS covers measured metrics only. The generated docs, the dashboard and `verify-claims` read the profile, the subset sizes and the note from `lean_plan.json` ([LIMITATIONS L16](docs/LIMITATIONS.md)).
+- `python -m trustgate --profile lean pipeline` makes the plan on first use, then runs everything. Rerun it daily, as with the full profile. `python -m trustgate --profile lean estimate --remaining` shows what is left under the plan.
+
 Optional red-team extensions (cost API calls, each asks first): `redteam variants`, `redteam adaptive --budget 40`, `redteam benign --allow-calls` (`--configs baseline,all` for a subset), then `redteam analyze`. Red-team criteria and the benign check are scored by the `redteam_judge` role, on a different quota bucket from the main judge; the generated "judges by stage" table shows which model scored what.
 
-Run profiles live in `configs/profiles.yaml` (`full` default; `mvp` = the labeling sample only, `--profile mvp`). Provider limits and alternatives (Mistral, Gemini, Anthropic, Cerebras) live in `configs/models.yaml`.
+Run profiles live in `configs/profiles.yaml` (`full` default; `mvp` = the labeling sample only, `--profile mvp`; `lean`, below). Provider limits and alternatives (Mistral, Gemini, Anthropic, Cerebras) live in `configs/models.yaml`.
 
 ## Repository map
 

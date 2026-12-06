@@ -22,7 +22,7 @@ def _root(
         None,
         "--profile",
         envvar="TRUSTGATE_PROFILE",
-        help="Run profile from configs/profiles.yaml (full | mvp). Default: the file's `default`.",
+        help="Run profile from configs/profiles.yaml (full | mvp | lean). Default: the file's `default`.",
     ),
 ):
     from trustgate.config import REPO_ROOT
@@ -532,7 +532,8 @@ def rt_benign(
         None,
         "--configs",
         help="Comma-separated subset of defense configurations, e.g. baseline,all "
-        "('all' = all_defenses, 'none' = baseline). Default: every run.",
+        "('all' = all_defenses, 'none' = baseline). Default: the profile's benign_configs "
+        "(lean: baseline,all_defenses), else every run.",
     ),
     allow_calls: bool = typer.Option(False, "--allow-calls", help="Required in a real run."),
     no_judge: bool = typer.Option(
@@ -543,10 +544,14 @@ def rt_benign(
     false refusals and answered-correctly on the answerable items, declines on the unanswerable
     ones (three separate numbers)."""
     from redteam.analysis import load_benign, run_benign, select_configs
+    from trustgate import profiles
     from trustgate.config import is_mock
 
+    requested = [*(config or []), *((configs or "").split(","))]
+    if not any(r.strip() for r in requested):
+        requested = profiles.benign_configs() or []
     try:
-        names = select_configs([*(config or []), *((configs or "").split(","))])
+        names = select_configs(requested)
     except ValueError as e:
         typer.echo(str(e))
         raise typer.Exit(2) from e
@@ -600,10 +605,10 @@ def scorecard(
     thresholds: str = typer.Option("thresholds.yaml", help="Thresholds file in configs/."),
 ) -> None:
     """Build results/scorecard.json + scorecard.md from the latest saved results."""
-    from scorecard.build import build
+    from scorecard.build import build, verdict
 
     card = build(thresholds)
-    typer.echo(f"{'PASS' if card['gate']['passed'] else 'FAIL'} -> results scorecard written")
+    typer.echo(f"{verdict(card['gate'])} -> results scorecard written")
 
 
 GATE_FAIL_EXIT, GATE_MISSING_EXIT = 1, 3
@@ -631,8 +636,10 @@ def gate(
         None, help="all | dev | test (default: the file's evaluate_on, else all)."
     ),
 ) -> None:
-    """Evaluate the release gate. Exit 0 = PASS, 1 = FAIL, 3 = results missing."""
-    from scorecard.build import build
+    """Evaluate the release gate. Exit 0 = PASS, 1 = FAIL, 3 = results missing. Metrics the
+    profile did not run (lean) are NOT MEASURED: listed, never counted as PASS; the verdict then
+    covers the measured metrics only and says so."""
+    from scorecard.build import build, verdict
 
     card = build(thresholds, half)
     typer.echo(f"evaluated on: {card['half']}")
@@ -642,10 +649,15 @@ def gate(
     if g["missing"]:
         typer.echo(f"GATE: MISSING RESULTS ({', '.join(g['missing'])})")
         raise typer.Exit(GATE_MISSING_EXIT)
+    if g.get("not_measured"):
+        typer.echo(
+            f"NOT MEASURED (did not run under profile {card.get('profile', '?')}; not counted as "
+            f"PASS): {', '.join(g['not_measured'])}"
+        )
     if not g["passed"]:
-        typer.echo("GATE: FAIL")
+        typer.echo(f"GATE: {verdict(g)}")
         raise typer.Exit(GATE_FAIL_EXIT)
-    typer.echo("GATE: PASS")
+    typer.echo(f"GATE: {verdict(g)}")
 
 
 thr_app = typer.Typer(no_args_is_help=True, help="Release thresholds.")
@@ -715,7 +727,7 @@ def gate_demo(
 ) -> None:
     """Gate the same results twice with two release configurations -> <results>/gate_demo/.
     Outcomes are reported as they come out, even if the 'passing' one fails."""
-    from scorecard.build import collect, evaluate, to_markdown
+    from scorecard.build import collect, evaluate, to_markdown, verdict
     from trustgate.config import is_mock, load_yaml, results_dir, run_metadata, write_json
     from trustgate.safe_io import atomic_write_text
 
@@ -727,13 +739,18 @@ def gate_demo(
         card = {
             "meta": run_metadata(thresholds_file=thr_file, demo_release_config=name),
             **col,
-            "gate": evaluate(col["metrics"], thr, col["cis"]),
+            "gate": evaluate(
+                col["metrics"],
+                thr,
+                col["cis"],
+                not_run=col.get("not_run"),
+                reduced_n=col.get("reduced_n"),
+            ),
         }
         write_json(out / f"{name}.json", card)
         atomic_write_text(out / f"{name}.md", to_markdown(card))
         g = card["gate"]
-        verdict = "MISSING RESULTS" if g["missing"] else ("PASS" if g["passed"] else "FAIL")
-        typer.echo(f"release config {name:16s} -> {verdict}")
+        typer.echo(f"release config {name:16s} -> {verdict(g)}")
     typer.echo(f"-> {out}")
 
 
@@ -771,6 +788,11 @@ def pipeline(
     prof = profiles.get()
     items = profiles.eval_items(evalset.load())
     skip = prof.get("skip_bias", False) if skip_bias is None else skip_bias
+    if profiles.is_lean():  # subset sizes come from the lean plan (made once, then reused)
+        from trustgate import lean
+
+        if lean.load_plan() is None:
+            typer.echo(lean.render(lean.make_plan()))
     typer.echo(
         f"profile {prof['name']}: {len(items)} eval items, bias tests {'off' if skip else 'on'} "
         f"-> {results_dir()}"
@@ -784,8 +806,10 @@ def pipeline(
     typer.echo("4/5 utility check")
     run_utility()
     typer.echo("5/5 scorecard")
+    from scorecard.build import verdict
+
     card = sc_build(thresholds)
-    typer.echo(f"GATE: {'PASS' if card['gate']['passed'] else 'FAIL'}")
+    typer.echo(f"GATE: {verdict(card['gate'])}")
 
 
 @app.command()
@@ -826,9 +850,9 @@ def verify_claims(
     """Check that every number in the generated doc blocks traces to a file in results/ (via
     docs/claims.json), and that no generated block was edited by hand. Exit 1 on a problem."""
     from scorecard.claims import render, verify
-    from trustgate.config import RESULTS_DIR
 
-    r = verify(RESULTS_DIR)
+    # the results folder the docs were generated from (docs/claims.json), e.g. results/lean/
+    r = verify()
     typer.echo(json.dumps(r, indent=2) if as_json else render(r))
     raise typer.Exit(0 if r["ok"] else 1)
 
@@ -853,6 +877,39 @@ def usage() -> None:
     from trustgate.llm_client import usage_summary
 
     typer.echo(json.dumps(usage_summary(), indent=2))
+
+
+@app.command("plan-lean")
+def plan_lean(
+    target_days: float = typer.Option(
+        None,
+        "--target-days",
+        help="Main-judge budget in days at its daily limit (default: the "
+        "profile's target_days, 2).",
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace a saved plan."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan, do not save it."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON instead of a table."),
+) -> None:
+    """Size the lean profile's subsets (utility check, judge bias/robustness tests) so the main
+    judge's bucket needs at most --target-days at its daily limit; saves lean_plan.json (seed,
+    sizes, status per stage). Probes the LLM cache read-only; makes no provider call."""
+    from trustgate import lean, profiles
+
+    if not profiles.is_lean():
+        typer.echo(
+            "plan-lean sizes the lean profile: run `python -m trustgate --profile lean plan-lean`"
+        )
+        raise typer.Exit(2)
+    old = lean.load_plan()
+    if old is not None and not force and not dry_run and target_days is None:
+        typer.echo(f"a plan exists ({lean.plan_path()}); --force to replace it")
+        typer.echo(json.dumps(old, indent=2) if as_json else lean.render(old))
+        return
+    plan = lean.make_plan(target_days, write=not dry_run)
+    typer.echo(json.dumps(plan, indent=2) if as_json else lean.render(plan))
+    if not dry_run:
+        typer.echo(f"-> {lean.plan_path()}")
 
 
 @app.command()

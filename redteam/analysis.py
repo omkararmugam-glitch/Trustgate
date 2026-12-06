@@ -202,6 +202,8 @@ def utility_view(name: str, runs: dict[str, list[str]], release_util: str) -> di
         return {
             "status": f"not yet measured: run `python -m trustgate redteam utility --config {name}`"
         }
+    if "status" in u:  # e.g. not run (lean profile)
+        return {"status": u["status"]}
     ch = u["judge_score_change"]["overall"]
     return {
         "judge_overall_change": ch,

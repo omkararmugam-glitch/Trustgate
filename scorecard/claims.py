@@ -188,7 +188,9 @@ def write_manifest(claims: Claims, written: dict[str, str], path: Path | None = 
     obj = {
         "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": meta.get("git_commit"),
-        "results_dir": "results/",
+        # the folder the numbers were read from (a profile's subfolder, e.g. results/lean/);
+        # verify-claims reads the same folder
+        "results_dir": _rel_dir(claims.rdir),
         "sources": {**(old.get("sources") or {}), **claims.sources},
         "blocks": blocks,
         "claims": items,
@@ -205,16 +207,29 @@ _NUM = re.compile(r"\d[\d,.]*%?")
 def _strip(body: str, displays: list[str]) -> str:
     s = _CODE.sub(" ", body)
     s = re.sub(r"<(img|source|picture)[^>]*>", " ", s)  # image file names
-    for d in sorted(set(displays), key=len, reverse=True):
-        s = s.replace(d, " ")
+    # Fixed wording first: a short traced display (e.g. "0") must not split "50/50" first.
     for c in STATIC_NUMBERS:
         s = s.replace(c, " ")
+    for d in sorted(set(displays), key=len, reverse=True):
+        s = s.replace(d, " ")
     return s
 
 
-def verify(rdir: Path, root: Path = REPO_ROOT, manifest: Path | None = None) -> dict[str, Any]:
+def _rel_dir(rdir: Path) -> str:
+    try:
+        return rdir.resolve().relative_to(REPO_ROOT.resolve()).as_posix().rstrip("/") + "/"
+    except ValueError:
+        return str(rdir)
+
+
+def verify(
+    rdir: Path | None = None, root: Path = REPO_ROOT, manifest: Path | None = None
+) -> dict[str, Any]:
+    """``rdir`` None: the folder the manifest was generated from (default results/)."""
     manifest = manifest or (root / "docs" / "claims.json")
     man = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+    if rdir is None:
+        rdir = root / (man.get("results_dir") or "results/")
     claims = man.get("claims", [])
     problems: list[str] = []
     notes: list[str] = []
@@ -287,6 +302,7 @@ def verify(rdir: Path, root: Path = REPO_ROOT, manifest: Path | None = None) -> 
     if stale:
         notes.append("rerun `python -m trustgate report --readme --resume` to refresh the docs")
     return {
+        "results_dir": _rel_dir(rdir),
         "ok": not problems,
         "problems": problems,
         "notes": notes,
@@ -299,7 +315,7 @@ def verify(rdir: Path, root: Path = REPO_ROOT, manifest: Path | None = None) -> 
 def render(r: dict[str, Any]) -> str:
     lines = [
         f"verify-claims: {'OK' if r['ok'] else 'FAILED'}: {r['n_claims']} recorded claims, "
-        f"{r['n_checked_against_source']} re-read from results/, {r['n_source_absent']} with source absent"
+        f"{r['n_checked_against_source']} re-read from {r.get('results_dir', 'results/')}, {r['n_source_absent']} with source absent"
     ]
     lines += [f"  PROBLEM: {p}" for p in r["problems"]]
     lines += [f"  note: {n}" for n in r["notes"]]

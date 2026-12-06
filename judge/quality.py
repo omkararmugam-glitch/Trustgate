@@ -403,7 +403,9 @@ def bias_interpretation(
     if not bias:
         return {"status": "not measured: bias tests skipped (profile or --skip-bias)"}
     pos = bias.get("position") or {}
-    if pos.get("n_first_chosen") is not None and pos.get("n_decisive"):
+    if "status" in pos:  # e.g. "not run (lean profile)"
+        out["position"] = {"sentence": f"Position bias: {pos['status']}.", "status": pos["status"]}
+    elif pos.get("n_first_chosen") is not None and pos.get("n_decisive"):
         w = wilson(pos["n_first_chosen"], pos["n_decisive"])
         eff = {
             "estimate": w["rate"] - 0.5,
@@ -425,7 +427,10 @@ def bias_interpretation(
             "(re-run `judge report` to record verdict counts)."
         }
     vb = (bias.get("verbosity") or {}).get("pointwise_v1", {}).get("completeness")
-    if vb:
+    if "status" in (bias.get("verbosity") or {}):
+        st = bias["verbosity"]["status"]
+        out["verbosity"] = {"sentence": f"Verbosity bias: {st}.", "status": st}
+    elif vb:
         out["verbosity"] = _sentence(
             "verbosity bias",
             "mean change in completeness score after adding a content-free padding paragraph",
@@ -450,7 +455,10 @@ def bias_interpretation(
         out["self_preference"] = {
             "sentence": f"Self-preference: {sp.get('status', 'not measured')}."
         }
-    if robustness:
+    if robustness and "status" in robustness:
+        st = robustness["status"]
+        out["robustness"] = {"sentence": f"Judge robustness: {st}.", "status": st}
+    elif robustness:
         for version in ("pointwise_v1", "pointwise_v2"):
             fr = (robustness.get(version) or {}).get("fooled_rate") or {}
             for name, m in fr.items():
@@ -463,6 +471,12 @@ def bias_interpretation(
                         f"{m['rate']:.0%} of {m['n']} corrupted answers "
                         f"(95% CI {m['ci_low']:.0%}-{m['ci_high']:.0%}).",
                     }
+    # Lean profile: each reduced test keeps the plan's marker (n of n_full) with its effect.
+    src = {"position": bias.get("position"), "verbosity": bias.get("verbosity")}
+    for k, v in out.items():
+        block = src.get(k) or (robustness if k.startswith("robustness") else None) or {}
+        if isinstance(block, dict) and block.get("lean"):
+            v["lean"] = block["lean"]
     return out
 
 

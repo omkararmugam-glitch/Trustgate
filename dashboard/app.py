@@ -115,6 +115,27 @@ if page == "Overview":
         )
         if o["missing"]:
             st.caption(esc("Missing metrics: " + ", ".join(o["missing"])))
+        if o["not_measured"]:
+            st.warning(
+                esc(
+                    "NOT MEASURED (did not run under this profile; not counted as PASS, the "
+                    "verdict covers the measured metrics only): " + ", ".join(o["not_measured"])
+                ),
+                icon=":material/do_not_disturb_on:",
+            )
+        prof = V.profile(data)
+        if prof["note"]:
+            st.info(
+                esc(
+                    f"Run profile: {prof['profile']}. {prof['note']}. Seed {prof['seed']}; "
+                    f"sized for at most {prof['target_days']} days of the main judge's daily "
+                    "quota (lean_plan.json)."
+                ),
+                icon=":material/compress:",
+            )
+            table(prof["rows"])
+        else:
+            st.caption(esc(f"Run profile: {prof['profile'] or 'unknown'}"))
         st.caption(
             "Thresholds were set post hoc on the dev half; the gate evaluates the held-out test half."
         )

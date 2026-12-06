@@ -106,7 +106,9 @@ def done_shares(rdir: Path, est: dict[str, Any]) -> dict[tuple[str, str], float]
     return out
 
 
-def _benign_rows(client, est: dict[str, Any]) -> list[dict[str, Any]]:
+def _benign_rows(
+    client, est: dict[str, Any], configs: list[str] | None = None
+) -> list[dict[str, Any]]:
     from judge.judge import redteam_judge_role
     from redteam.analysis import load_benign
 
@@ -126,6 +128,8 @@ def _benign_rows(client, est: dict[str, Any]) -> list[dict[str, Any]]:
     role = redteam_judge_role(client)
     rows = []
     for name in est["scope"]["redteam_runs"]:
+        if configs and name not in configs:
+            continue
         for r, calls, i, o in (
             ("target", len(items) * cpa, t_in, t_out),
             (role, n_ans, j_in, j_out),
@@ -146,37 +150,112 @@ def _benign_rows(client, est: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def remaining(rdir: Path | None = None, profile: str | None = None, client=None) -> dict[str, Any]:
-    from trustgate import quota as Q
-    from trustgate.config import results_dir
+# Phases whose size the lean plan sets, and the plan stage that sizes each.
+PLAN_PHASES = {
+    "bias: position": "position",
+    "bias: verbosity": "verbosity",
+    "bias: robustness": "robustness",
+    "utility check": "utility",
+}
+
+
+def full_results_dir() -> Path:
+    """The default profile's results folder (where a full run saved its rows)."""
+    from trustgate.config import RESULTS_DIR, is_mock
+
+    return RESULTS_DIR / "mock" if is_mock() else RESULTS_DIR
+
+
+def base_estimate(client, profile: str | None, benign_configs: list[str] | None = None):
     from trustgate.estimate import build
-    from trustgate.llm_client import LLMClient
-    from trustgate.progress import quota_rows
 
-    client = client or LLMClient(mock=True)  # reads config only; never calls a provider
-    rdir = rdir or results_dir()
     est = build(client, profile)
-    est["rows"] = [*est["rows"], *_benign_rows(client, est)]
-    shares = done_shares(rdir, est)
+    est["rows"] = [*est["rows"], *_benign_rows(client, est, benign_configs)]
+    return est
 
+
+def left_rows(
+    est: dict[str, Any],
+    rdir: Path,
+    client,
+    plan: dict[str, Any] | None = None,
+    reuse_full_run: bool = False,
+) -> list[dict[str, Any]]:
+    """Rows still to run. ``plan`` (lean) replaces the bias/utility rows by the plan's new-call
+    counts (cache-aware). ``reuse_full_run``: eval answers and judge scores saved by the full run
+    are cache hits, so they count as done here too."""
+    from trustgate import quota as Q
+
+    shares = done_shares(rdir, est)
+    if reuse_full_run and full_results_dir() != rdir:
+        full = done_shares(full_results_dir(), est)
+        for k in shares:
+            if k[0].startswith(("eval run", "judge scoring")):
+                shares[k] = max(shares[k], full.get(k, 0.0))
     left: list[dict[str, Any]] = []
     for r in est["rows"]:
         f = 1.0 - min(1.0, max(0.0, shares.get((r["phase"], r["role"]), 0.0)))
         if f <= 0:
             continue
+        calls = int(math.ceil(r["calls"] * f))
+        tokens = int((r["input_tokens"] + r["output_tokens"]) * f)
+        stage = PLAN_PHASES.get(r["phase"]) if plan else None
+        sized = False
+        if stage is not None:
+            new = ((plan["stages"].get(stage) or {}).get("new_calls") or {}).get(r["role"])
+            if new is not None:
+                per = (r["input_tokens"] + r["output_tokens"]) / r["calls"] if r["calls"] else 0
+                calls, tokens, sized = int(new), int(new * per), True
+                if calls <= 0:
+                    continue
         bucket = Q.bucket_name(r["provider"], client.provider_cfg(r["provider"]), r["model"])
         left.append(
             {
                 **r,
                 "bucket": bucket,
-                "share_left": round(f, 3),
-                "calls": int(math.ceil(r["calls"] * f)),
-                "tokens": int((r["input_tokens"] + r["output_tokens"]) * f),
+                "share_left": None if sized else round(f, 3),
+                "sized_by_lean_plan": sized,
+                "calls": calls,
+                "tokens": tokens,
                 "optional": bool(r.get("optional")),
                 "movable": r["role"] in MOVABLE,
                 "why": MOVABLE.get(r["role"]) or NOT_MOVABLE.get(r["role"], ""),
             }
         )
+    return left
+
+
+def _days_incl_today(calls: int, tokens: int, lim, used_req: int, used_tok: int) -> int | None:
+    """Calendar days including today: today's leftover first, then full days."""
+    if not lim.requests_per_day and not lim.tokens_per_day:
+        return None
+    need = []
+    for want, per_day, used in (
+        (calls, lim.requests_per_day, used_req),
+        (tokens, lim.tokens_per_day, used_tok),
+    ):
+        if not per_day or want <= 0:
+            continue
+        rest = want - max(0, per_day - used)
+        need.append(1 if rest <= 0 else 1 + math.ceil(rest / per_day))
+    return max(need) if need else 0
+
+
+def days_at_limit(calls: int, tokens: int, lim) -> float | None:
+    """Days of a full daily budget the work needs (fractional; today's use ignored)."""
+    if not lim.requests_per_day and not lim.tokens_per_day:
+        return None
+    parts = [0.0]
+    if lim.requests_per_day:
+        parts.append(calls / lim.requests_per_day)
+    if lim.tokens_per_day:
+        parts.append(tokens / lim.tokens_per_day)
+    return round(max(parts), 2)
+
+
+def summarize(left: list[dict[str, Any]], client) -> dict[str, Any]:
+    from trustgate import quota as Q
+    from trustgate.progress import quota_rows
 
     today = {q["bucket"]: q for q in quota_rows()}
     agg: dict[str, dict[str, Any]] = defaultdict(
@@ -192,22 +271,6 @@ def remaining(rdir: Path | None = None, profile: str | None = None, client=None)
             a["tokens_required"] += r["tokens"]
         a["stages"].append(r)
         lims[r["bucket"]] = client.limits(r["model"], r["provider"])
-
-    def days(calls: int, tokens: int, lim, used_req: int, used_tok: int) -> int | None:
-        """Calendar days including today: today's leftover first, then full days."""
-        if not lim.requests_per_day and not lim.tokens_per_day:
-            return None
-        need = []
-        for want, per_day, used in (
-            (calls, lim.requests_per_day, used_req),
-            (tokens, lim.tokens_per_day, used_tok),
-        ):
-            if not per_day or want <= 0:
-                continue
-            rest = want - max(0, per_day - used)
-            need.append(1 if rest <= 0 else 1 + math.ceil(rest / per_day))
-        return max(need) if need else 0
-
     buckets = []
     for b, a in sorted(agg.items()):
         lim = lims[b]
@@ -221,14 +284,14 @@ def remaining(rdir: Path | None = None, profile: str | None = None, client=None)
                 "requests_per_day": lim.requests_per_day,
                 "tokens_per_day": lim.tokens_per_day,
                 "used_today": {"requests": ur, "tokens": ut},
-                "days_required_stages": days(
+                "days_required_stages": _days_incl_today(
                     a["calls_required"], a["tokens_required"], lim, ur, ut
                 ),
-                "days_with_opt_in": days(a["calls"], a["tokens"], lim, ur, ut),
+                "days_with_opt_in": _days_incl_today(a["calls"], a["tokens"], lim, ur, ut),
+                "days_at_daily_limit": days_at_limit(a["calls"], a["tokens"], lim),
                 "stages": a["stages"],
             }
         )
-    # Where could a movable stage go? Other buckets that serve a judge-type role, least loaded first.
     judge_buckets = {
         Q.bucket_name(
             (s := client.role_settings(role))["provider"],
@@ -257,13 +320,44 @@ def remaining(rdir: Path | None = None, profile: str | None = None, client=None)
                 "how": r["why"],
             }
         )
+    main = client.role_settings("judge")
     return {
-        "label": "ESTIMATES, not measurements",
-        "profile": est["profile"],
-        "results_dir": str(rdir),
         "buckets": buckets,
         "moves": moves,
         "not_movable": sorted({f"{r['role']}: {r['why']}" for r in left if not r["movable"]}),
+        "main_judge_bucket": Q.bucket_name(
+            main["provider"], client.provider_cfg(main["provider"]), main["model"]
+        ),
+    }
+
+
+def remaining(
+    rdir: Path | None = None,
+    profile: str | None = None,
+    client=None,
+    plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from trustgate import profiles
+    from trustgate.config import results_dir
+    from trustgate.llm_client import LLMClient
+
+    client = client or LLMClient(mock=True)  # reads config only; never calls a provider
+    rdir = rdir or results_dir()
+    name = profile or profiles.active_name()
+    lean = profiles.is_lean(name)
+    if lean and plan is None:
+        from trustgate import lean as LEAN
+
+        plan = LEAN.load_plan(rdir)
+    # Lean runs every eval item and every red-team run, like full; only the plan's stages and
+    # the benign configurations differ. (Building with "lean" would need the plan itself.)
+    est = base_estimate(client, "full" if lean else name, profiles.benign_configs(name))
+    left = left_rows(est, rdir, client, plan if lean else None, reuse_full_run=lean)
+    out = {
+        "label": "ESTIMATES, not measurements",
+        "profile": name,
+        "results_dir": str(rdir),
+        **summarize(left, client),
         "assumptions": {
             **est["assumptions"],
             "done": "from rows saved in the results folder (eval run, judge scoring) or the "
@@ -273,6 +367,22 @@ def remaining(rdir: Path | None = None, profile: str | None = None, client=None)
             "not_included": "redteam variants and adaptive attacker (budget set per run)",
         },
     }
+    if lean:
+        out["lean"] = {
+            "plan": bool(plan),
+            "note": "eval answers and main/second-judge scores of the full run are reused from "
+            "the cache; bias and utility sized by the lean plan (cache-aware new calls)"
+            if plan
+            else "no lean plan yet: bias and utility shown at full size; run "
+            "`python -m trustgate --profile lean plan-lean`",
+        }
+        if plan:
+            out["lean"]["sizes"] = {
+                k: {"n": v.get("n"), "n_full": v.get("n_full"), "status": v.get("status")}
+                for k, v in plan["stages"].items()
+                if k != "benign"
+            }
+    return out
 
 
 def render(r: dict[str, Any]) -> str:
@@ -281,6 +391,13 @@ def render(r: dict[str, Any]) -> str:
         f"profile {r['profile']}, results {r['results_dir']}",
         "",
     ]
+    lean = r.get("lean")
+    if lean:
+        L.append(f"lean profile: {lean['note']}")
+        for k, v in (lean.get("sizes") or {}).items():
+            n = v["n"] if v["n"] is not None else "-"
+            L.append(f"  {k:11s} n = {n} of {v['n_full']}: {v['status']}")
+        L.append("")
     if not r["buckets"]:
         L.append("Nothing left: every stage has its results file.")
     for b in r["buckets"]:
@@ -293,13 +410,22 @@ def render(r: dict[str, Any]) -> str:
             f"(limits {rpd} req/day, {tpd} tok/day; used today {b['used_today']['requests']} req, "
             f"{b['used_today']['tokens']:,} tok)",
             f"  est. days incl. today: pipeline stages {d1 if d1 is not None else 'n/a'}, "
-            f"with opt-in stages {d2 if d2 is not None else 'n/a'}",
+            f"with opt-in stages {d2 if d2 is not None else 'n/a'}; "
+            f"est. days at the daily limit (all listed work): "
+            f"{b['days_at_daily_limit'] if b['days_at_daily_limit'] is not None else 'n/a'}"
+            + ("  <- main judge" if b["bucket"] == r.get("main_judge_bucket") else ""),
         ]
         for s in b["stages"]:
             tag = " (opt-in)" if s["optional"] else ""
             L.append(
                 f"    {s['phase'][:34]:34s} {s['role']:16s} ~{s['calls']:5d} calls "
-                f"~{s['tokens']:9,d} tok  {s['share_left']:.0%} left{tag}"
+                f"~{s['tokens']:9,d} tok  "
+                + (
+                    "new calls (lean plan)"
+                    if s.get("sized_by_lean_plan")
+                    else f"{s['share_left']:.0%} left"
+                )
+                + tag
             )
         L.append("")
     if r["moves"]:

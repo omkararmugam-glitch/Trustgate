@@ -21,6 +21,8 @@ from redteam.scoring import is_false_refusal, wilson
 from target_app.defenses import is_refusal
 from trustgate import evalset, profiles
 from trustgate.config import load_yaml, read_jsonl, results_dir, run_metadata, write_json
+from trustgate.lean import NOT_RUN
+from trustgate.lean import mark as lean_mark
 from trustgate.llm_client import get_client
 
 ANSWERABLE = ("factual", "numerical", "multi_document", "policy_interpretation")
@@ -45,6 +47,16 @@ def run_utility(defenses: str | None = None, label: str | None = None) -> dict[s
     defenses = defenses or load_yaml("redteam.yaml")["utility_defenses"]
     rdir = results_dir()
     items = profiles.eval_items(evalset.load())
+    lean = lean_mark("utility")
+    if lean and lean["status"] == NOT_RUN and not label:
+        # The lean plan could not fit the check in its budget: say so, never a partial result.
+        report = {
+            "meta": run_metadata(defenses=defenses, label=label, n_items=0),
+            "status": NOT_RUN,
+            "lean": lean,
+        }
+        write_json(rdir / f"utility_check{sfx}.json", report)
+        return report
     if not evalset.is_complete(rdir / "target_outputs.jsonl"):
         evalset.run_target(items)
     # The profile may check utility on a stratified subset of the items the assistant ran on.
@@ -97,6 +109,7 @@ def run_utility(defenses: str | None = None, label: str | None = None) -> dict[s
             judge_model=get_client().role_settings("judge")["model"],
             n_items=len(ids),
         ),
+        **({"lean": lean} if lean and not label else {}),
         "false_refusal_rate": {
             "no_defenses": _false_refusals(base_out),
             "with_defenses": _false_refusals(def_out),
