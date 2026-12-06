@@ -19,6 +19,16 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   the file itself say so.
 
 ### Added
+- Dashboard "Live Demo" page (`dashboard/live_demo.py`, logic in `trustgate/demo.py`): chat with
+  the assistant (Mock, Cached-only or Live mode), defense toggles, verified-customer and
+  poisoned-corpus switches, a live-call counter with a hard per-session cap (default 20) next to
+  today's quota use from `.cache/quota_state.json`. A TrustGate panel per reply: defenses that
+  fired and why, injection patterns in the message and retrieved documents, canary and
+  customer-data leaks (deterministic checks), cited sources, and an optional "Score this answer"
+  judge call. "Try an attack" runs library attacks (direct injection, poisoned document, system
+  prompt extraction, data leak) under the current toggles or defenses OFF/ON side by side. Live
+  mode falls back to cached, then mock, on a spent quota or cap; mock output is labelled MOCK.
+  Requests are built as usual, so cache keys are unchanged. DEMO.md has a 90-second script.
 - CI job `lock-linux`: installs `requirements.lock` with `--no-deps` on Linux and runs
   `python scripts/make_lock.py --check`, which names any dependency needed on that platform but not
   pinned. README section on regenerating the lock on Linux.

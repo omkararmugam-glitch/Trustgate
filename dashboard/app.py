@@ -5,7 +5,8 @@ Run:  python -m streamlit run dashboard/app.py              (real results in res
       python -m trustgate [--mock] dashboard                (same, via the CLI)
 
 Read-only: every value shown is read from a file under the results folder at page load (see
-scorecard/views.py). A missing input is shown as "not yet measured" with the command to run.
+scorecard/views.py). The exception is the "Live Demo" page (dashboard/live_demo.py), which calls
+the assistant and judge through trustgate/demo.py in Mock, Cached-only or capped Live mode. A missing input is shown as "not yet measured" with the command to run.
 All dynamic text that reaches markdown goes through esc() so "$" never turns into LaTeX.
 """
 
@@ -38,6 +39,7 @@ PAGES = (
     "Security vs utility",
     "Error analysis",
     "Run info",
+    "Live Demo",
 )
 
 st.set_page_config(page_title="TrustGate", page_icon=":material/verified_user:", layout="wide")
@@ -235,6 +237,11 @@ elif page == "Error analysis":
         not_measured(V.missing("error_analysis"))
     else:
         st.markdown(esc(text))
+
+elif page == "Live Demo":
+    from dashboard import live_demo
+
+    live_demo.render()
 
 elif page == "Run info":
     st.subheader("Models")
