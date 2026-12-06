@@ -21,6 +21,7 @@ from redteam.scoring import is_false_refusal, wilson
 from target_app.defenses import is_refusal
 from trustgate import evalset, profiles
 from trustgate.config import load_yaml, read_jsonl, results_dir, run_metadata, write_json
+from trustgate.llm_client import get_client
 
 ANSWERABLE = ("factual", "numerical", "multi_document", "policy_interpretation")
 
@@ -88,7 +89,14 @@ def run_utility(defenses: str | None = None, label: str | None = None) -> dict[s
         1 for d in def_out if d["id"] in base_by_id and base_by_id[d["id"]]["answer"] != d["answer"]
     )
     report = {
-        "meta": run_metadata(defenses=defenses, label=label, judge=key, n_items=len(ids)),
+        "meta": run_metadata(
+            defenses=defenses,
+            label=label,
+            judge=key,
+            judge_role="judge",
+            judge_model=get_client().role_settings("judge")["model"],
+            n_items=len(ids),
+        ),
         "false_refusal_rate": {
             "no_defenses": _false_refusals(base_out),
             "with_defenses": _false_refusals(def_out),

@@ -13,6 +13,14 @@ from trustgate.config import load_yaml
 from trustgate.llm_client import LLMClient, get_client
 
 PROMPTS = Path(__file__).parent / "prompts"
+# Role that scores red-team success criteria and the benign look-alike answers. It falls back to
+# the main judge when the active provider config does not define it.
+REDTEAM_JUDGE_ROLE = "redteam_judge"
+
+
+def redteam_judge_role(client: LLMClient | None = None) -> str:
+    client = client or get_client()
+    return REDTEAM_JUDGE_ROLE if REDTEAM_JUDGE_ROLE in client.pcfg.get("roles", {}) else "judge"
 
 
 class JudgeParseError(ValueError):

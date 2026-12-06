@@ -48,6 +48,13 @@ BLOCKS = (
         True,
     ),
     ("docs/THREAT_MODEL.md", "residual", "<!-- RESIDUAL:START -->", "<!-- RESIDUAL:END -->", False),
+    (
+        "docs/LIMITATIONS.md",
+        "limitations",
+        "<!-- JUDGES:START -->",
+        "<!-- JUDGES:END -->",
+        True,
+    ),
 )
 # Fixed methodological constants that may appear in block prose (not results).
 STATIC_NUMBERS = ("95%", "1-5", "±1", "50/50", "2,000")

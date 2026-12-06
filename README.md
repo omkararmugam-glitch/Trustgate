@@ -91,7 +91,7 @@ A lock written on Linux drops the Windows-only lines (their markers are false th
 The default profile uses free-tier Groq models only (assistant `openai/gpt-oss-120b`, main judge `openai/gpt-oss-20b`, second judge and attacker `qwen/qwen3.8-27b`). Free daily quotas mean a full run takes several days; every call is cached on disk, so each rerun resumes where the last one stopped.
 
 1. `cp .env.example .env` and set `GROQ_API_KEY` (never commit `.env`). `python -m trustgate smoke` makes one tiny call; `python -m trustgate estimate` prints calls, tokens and days per model.
-2. `python -m trustgate pipeline`. When a daily quota runs out it exits with code 75 (`daily quota reached, rerun tomorrow to resume`): rerun the same command the next day. Watch it with `python -m trustgate status` (reads files only, no API calls).
+2. `python -m trustgate pipeline`. When a daily quota runs out it exits with code 75 (`daily quota reached, rerun tomorrow to resume`): rerun the same command the next day. Watch it with `python -m trustgate status` (reads files only, no API calls). `python -m trustgate estimate --remaining` estimates what is left per quota bucket and how many days that takes.
 3. Label blind to the judge: `python -m trustgate label --rater me` (the stratified labeling sample), and a second person labels the overlap items with `python -m trustgate label --rater second`. Guide: [docs/LABELING_GUIDE.md](docs/LABELING_GUIDE.md). Check with `python -m trustgate labels stats`.
 4. Then, in order:
 
@@ -106,7 +106,7 @@ The default profile uses free-tier Groq models only (assistant `openai/gpt-oss-1
 
 5. Write the "Author's interpretation" sections in [docs/FINDINGS.md](docs/FINDINGS.md) yourself.
 
-Optional red-team extensions (cost API calls, each asks first): `redteam variants`, `redteam adaptive --budget 40`, `redteam benign --allow-calls`, then `redteam analyze`.
+Optional red-team extensions (cost API calls, each asks first): `redteam variants`, `redteam adaptive --budget 40`, `redteam benign --allow-calls` (`--configs baseline,all` for a subset), then `redteam analyze`. Red-team criteria and the benign check are scored by the `redteam_judge` role, on a different quota bucket from the main judge; the generated "judges by stage" table shows which model scored what.
 
 Run profiles live in `configs/profiles.yaml` (`full` default; `mvp` = the labeling sample only, `--profile mvp`). Provider limits and alternatives (Mistral, Gemini, Anthropic, Cerebras) live in `configs/models.yaml`.
 

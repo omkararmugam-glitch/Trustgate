@@ -157,6 +157,53 @@ def redteam_table(c: Claims) -> list[str]:
     return L
 
 
+def judges_table(c: Claims) -> list[str]:
+    """Judge model per stage, each read from the stage's own results file (traced)."""
+    from scorecard.judges import stages
+
+    L = [
+        "| Stage | Judge role | Judge model | Validated against human labels | Source |",
+        "|---|---|---|---|---|",
+    ]
+    for r in stages(c.rdir):
+        if r["model"] is None:
+            L.append(
+                f"| {r['stage']} | `{r['role']}` | {NOT_MEASURED}: stage not run | "
+                f"{'yes' if r['validated_against_humans'] else 'no'} | - |"
+            )
+            continue
+        base = ["meta"] if r["path"][0] == "meta" else []
+        role = (
+            c.v(r["file"], [*base, "judge_role"], "text")
+            if r["role_recorded"]
+            else (f"{r['role']} (default; not recorded in the file)")
+        )
+        model = c.v(r["file"], r["path"], "text")
+        more = " and the other configurations' files (same model)" if r["n_files"] > 1 else ""
+        L.append(
+            f"| {r['stage']} | `{role}` | `{model}` | "
+            f"{'yes' if r['validated_against_humans'] else 'no'} | `{r['file']}`{more} |"
+        )
+    return L
+
+
+def limitations_block(c: Claims) -> str:
+    from scorecard.judges import main_and_redteam_differ, stages
+
+    c.block = "limitations"
+    differ = main_and_redteam_differ(stages(c.rdir))
+    note = {
+        True: "The red-team criteria and the benign answered-correctly rate were scored by a "
+        "different model from the main judge. That model was not validated against the human "
+        "labels, so those numbers carry its unmeasured error.",
+        False: "The red-team criteria and the benign answered-correctly rate were scored by the "
+        "same model as the main judge (no separate red-team judge was configured).",
+        None: f"{NOT_MEASURED}: red-team or main-judge results missing, so which models scored "
+        "them cannot be compared yet.",
+    }[differ]
+    return "\n".join([*judges_table(c), "", note, "", GENERATED])
+
+
 # ---------------------------------------------------------------------------- README
 def readme_block(c: Claims) -> str:
     c.block = "readme"
@@ -179,6 +226,10 @@ def readme_block(c: Claims) -> str:
         "**Red team.**",
         "",
         *redteam_table(c),
+        "",
+        "**Judges by stage.**",
+        "",
+        *judges_table(c),
     ]
     imgs = [
         _picture(n, alt) for n, alt in FIGS if (REPO_ROOT / "docs" / "img" / f"{n}.png").exists()
@@ -193,6 +244,7 @@ def readme_block(c: Claims) -> str:
 def findings_block(c: Claims) -> str:
     c.block = "findings"
     L = ["### Release gate", "", *gate_table(c), "", "### Judge agreement", "", *judge_table(c)]
+    L += ["", "### Judges by stage", "", *judges_table(c)]
     # bias
     bias = c.raw(JQ, ["bias"]) or {}
     L += ["", "### Judge bias and robustness", ""]
@@ -298,6 +350,10 @@ def modelcard_block(c: Claims) -> str:
         "",
         *judge_table(c),
         "",
+        "Judge model per stage (only the main judge is validated against human labels):",
+        "",
+        *judges_table(c),
+        "",
     ]
     meth = c.raw(JQ, ["calibration", "methods"]) or {}
     if meth:
@@ -397,6 +453,7 @@ def generate(rdir: Path, refuse_mock: bool = True) -> tuple[Claims, dict[str, st
         "findings": findings_block(c),
         "modelcard": modelcard_block(c),
         "resume": resume_block(c),
+        "limitations": limitations_block(c),
     }
     risk = c.load(RR)
     if risk:
@@ -422,7 +479,7 @@ def write_all(
     c, bodies = generate(rdir, refuse_mock)
     wanted = {"resume"} if resume else set()
     if readme:
-        wanted |= {"readme", "findings", "modelcard", "residual"}
+        wanted |= {"readme", "findings", "modelcard", "residual", "limitations"}
     out: dict[str, Path] = {}
     keep: dict[str, str] = {}
     for doc, bid, start, end, _ in BLOCKS:

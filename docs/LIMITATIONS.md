@@ -18,3 +18,12 @@ Each limitation, why it matters, and how it would be addressed with more time or
 | L12 | **Self-preference is relative and often not applicable**. | On the default profile the judge is not the target model, so the test cannot run; where it runs it shows which judge prefers which model, not who is right. | Human labels on both targets' answers for the bias sample. |
 | L13 | **Mock mode is not evidence**. | The mock target's response to the hardened prompt is hard-coded, so mock ASRs are by construction. | Nothing to fix; mock output is kept out of `docs/` by design and stamped "MOCK" wherever shown. |
 | L14 | **Local type checking blocked on the development machine** (Windows Application Control blocks mypy's compiled dependency). | Type errors are caught only in CI (Linux). | Run mypy in CI (done) or in a dev container. |
+| L15 | **Red-team and benign scoring may use a different judge** (role `redteam_judge`, on its own quota bucket so it does not compete with the main judge). | Only the main judge is validated against the human labels; the red-team success criteria and the benign answered-correctly rate inherit the other model's unmeasured error. | Label a sample of red-team transcripts and benign answers and measure that judge too, or score them with the main judge when quota allows. |
+
+## Judges by stage (generated)
+
+Which model scored each stage, read from each stage's results file by `python -m trustgate report --readme`.
+
+<!-- JUDGES:START -->
+not yet measured: generated from results by `python -m trustgate report --readme`
+<!-- JUDGES:END -->

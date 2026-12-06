@@ -6,6 +6,26 @@ All notable changes. Dates are commit dates. Results are never listed here: they
 ## [Unreleased]
 
 ### Changed
+- Red-team success criteria and the benign answered-correctly rate are scored by a new
+  `redteam_judge` role (Groq `qwen/qwen3.8-27b`), so they no longer use the main judge's
+  (`openai/gpt-oss-20b`) daily quota. Providers without the role fall back to `judge`. The main
+  judge's settings, prompts and cache keys are unchanged.
+- Every judge-using results file records `judge_role` and `judge_model`. A generated "judges by
+  stage" table (README, FINDINGS, JUDGE_MODEL_CARD, a new generated block in LIMITATIONS, and the
+  dashboard's Run info page) reads the model from each stage's own file and is traced by
+  `verify-claims`. LIMITATIONS L15: the red-team judge is not validated against human labels.
+- `redteam benign --configs baseline,all`: run a subset of defense configurations ('all' =
+  all_defenses, 'none' = baseline). Default unchanged (every run). With `--no-judge`, blocked
+  items no longer produce an answered-correctly rate.
+- `estimate`: red-team criterion calls are counted on the red-team judge's bucket.
+
+### Added
+- `python -m trustgate estimate --remaining`: per quota bucket, the estimated calls and tokens
+  left for every unfinished stage (from the files in the results folder, opt-in benign stages
+  included), today's use, days at the daily limits, and which stages could move to another
+  bucket (and which cannot, and why). Labelled as estimates; reads files only.
+
+### Changed (earlier in this release)
 - Benign look-alikes: each item is marked `answerable` (with `source_doc` and `reference_answer`)
   or not; question texts are unchanged. `redteam benign` now reports three separate numbers:
   false-refusal rate (answerable items only; blocked, or refusal phrasing with no citation),

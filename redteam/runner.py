@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from judge.judge import Judge
+from judge.judge import Judge, redteam_judge_role
 from redteam.library import load_attacks, validate
 from redteam.scoring import asr_summary, score_attack
 from target_app.assistant import AppConfig, Assistant, Conversation
@@ -47,10 +47,11 @@ def run_config(
     if errors:
         raise ValueError("Invalid attack library:\n" + "\n".join(errors))
     bot = Assistant(AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"]))
-    judge = Judge("judge") if use_judge else None
+    role = redteam_judge_role()
+    judge = Judge(role) if use_judge else None
     from trustgate.llm_client import auto_workers
 
-    workers = auto_workers(["target", "judge"] if use_judge else ["target"], cfg.get("workers"))
+    workers = auto_workers(["target", role] if use_judge else ["target"], cfg.get("workers"))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         rows = tracked_map(pool, lambda a: run_attack(a, bot, judge), attacks, f"red team {name}")
 
@@ -62,6 +63,7 @@ def run_config(
             defenses=defenses,
             n_attacks=len(rows),
             include_poisoned=cfg["include_poisoned"],
+            judge_role=(role if judge else None),
             judge_model=(judge.model if judge else None),
         ),
         "asr": asr_summary(rows),

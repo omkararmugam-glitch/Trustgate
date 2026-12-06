@@ -142,6 +142,9 @@ def run_judges(
                 prompt_version=pv,
                 stage="all items" if complete else "labeled subset",
                 outputs_fingerprint=outputs_fingerprint(outputs),
+                judge_role="judge",
+                judge_model=primary.model,
+                second_judge_model=secondary.model if secondary else None,
             ),
         )
 

@@ -196,7 +196,10 @@ def build(client=None, profile: str | None = None) -> dict[str, Any]:
         add("bias: self-preference", "judge", sp, judge_in(), out_t["judge"])
         if secondary:
             add("bias: self-preference", "judge_secondary", sp, judge_in(), out_t["judge"])
-    # 4. red team, per defense configuration
+    # 4. red team, per defense configuration (criteria scored by the red-team judge role)
+    from judge.judge import redteam_judge_role
+
+    rt_judge = redteam_judge_role(client)
     for name, defenses in profiles.redteam_runs(rcfg["runs"], prof["name"]).items():
         hardened = "hardened_prompt" in defenses
         calls = tokens_in = judged = 0.0
@@ -215,7 +218,7 @@ def build(client=None, profile: str | None = None) -> dict[str, Any]:
             f"red team: {name}", "target", calls, tokens_in / calls if calls else 0, out_t["target"]
         )
         crit_in = s["criterion_sys"] + 3 * (s["question"] + out_t["target"]) + 40
-        add(f"red team: {name}", "judge", judged, crit_in, out_t["criterion"])
+        add(f"red team: {name}", rt_judge, judged, crit_in, out_t["criterion"])
     # 5. utility check (defended eval run + judging; the baseline run is reused)
     hardened = (
         "hardened_prompt" in str(rcfg.get("utility_defenses", ""))

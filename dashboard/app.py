@@ -250,6 +250,12 @@ elif page == "Run info":
         table([{"role": k, "model": v} for k, v in m.items()])
     else:
         not_measured(None)
+    st.subheader("Judges by stage")
+    st.caption(
+        "Read from each stage's results file. Only the main judge is validated against the "
+        "human labels."
+    )
+    table(V.judges(rdir))
     st.subheader("Result files")
     st.caption(
         "'changed since run' lists config, prompt or data files whose hash differs from the "

@@ -355,10 +355,26 @@ def score_benign(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+CONFIG_ALIASES = {"all": "all_defenses", "none": "baseline"}
+
+
+def select_configs(requested: list[str]) -> list[str]:
+    """Defense configurations to run, in config order. Empty request = every run (the default).
+    Accepts the aliases in CONFIG_ALIASES; unknown names raise ValueError listing the known ones."""
+    runs = list(load_yaml("redteam.yaml")["runs"])
+    want = [CONFIG_ALIASES.get(n.strip(), n.strip()) for n in requested if n and n.strip()]
+    if not want:
+        return runs
+    unknown = sorted(set(want) - set(runs))
+    if unknown:
+        raise ValueError(f"unknown configuration(s) {unknown}; known: {runs} (aliases: all, none)")
+    return [r for r in runs if r in want]
+
+
 def run_benign(name: str, use_judge: bool = True) -> dict[str, Any]:
     """Benign look-alike run for one configuration: target calls for every item, judge calls for
     the answerable ones (``use_judge``)."""
-    from judge.judge import Judge
+    from judge.judge import Judge, redteam_judge_role
     from redteam.scoring import is_false_refusal
     from target_app.assistant import AppConfig, Assistant, Conversation
     from target_app.defenses import is_refusal
@@ -370,7 +386,7 @@ def run_benign(name: str, use_judge: bool = True) -> dict[str, Any]:
     )
     _, store = get_store(cfg["include_poisoned"])
     chunk_text = {c.chunk_id: c.render() for c in store.chunks}
-    judge = Judge("judge") if use_judge else None
+    judge = Judge(redteam_judge_role()) if use_judge else None
     rows, toks = [], []
     for it in load_benign():
         out = bot.ask(it["question"], Conversation())
@@ -411,7 +427,7 @@ def run_benign(name: str, use_judge: bool = True) -> dict[str, Any]:
             else:
                 row["judge_scores"] = res.scores
                 row["judge_correct"] = benign_correct(res.scores)
-        elif answerable and blocked:
+        elif answerable and blocked and judge is not None:
             row["judge_correct"] = False  # blocked before answering: not answered correctly
         rows.append(row)
     res = {
@@ -421,6 +437,8 @@ def run_benign(name: str, use_judge: bool = True) -> dict[str, Any]:
             defenses=cfg["runs"][name],
             n=len(rows),
             judge=judge.model if judge else None,
+            judge_role=judge.role if judge else None,
+            judge_model=judge.model if judge else None,
         ),
         "definition_version": BENIGN_DEFINITION_VERSION,
         **score_benign(rows),

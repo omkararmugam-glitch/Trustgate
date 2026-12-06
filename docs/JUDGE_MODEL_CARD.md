@@ -68,6 +68,9 @@ Bias, robustness and sanity results: [FINDINGS.md](FINDINGS.md). Disagreement ex
   by the self-preference test on this profile.
 - **Self-reported confidence** is an imperfect signal; the escalation policy relies on it after
   calibration, and its accuracy is only checked on the held-out labels.
+- **Scope: the main judge only.** Red-team success criteria and the benign answered-correctly
+  rate are scored by the `redteam_judge` role (its own quota bucket), which this card does not
+  validate. The generated table above shows which model scored each stage.
 - **Preview second judge**: `qwen/qwen3.8-27b` may be withdrawn by the provider.
 - **Rubric is the definition of quality**: the judge cannot be better than the rubric and the
   labeling guide.

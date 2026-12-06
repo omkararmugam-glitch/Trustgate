@@ -378,3 +378,21 @@ def models(d: dict[str, Any]) -> dict[str, str]:
         if isinstance(v, dict) and (v.get("meta") or {}).get("models"):
             return dict(v["meta"]["models"])
     return {}
+
+
+# ---------------------------------------------------------------------------- judges by stage
+def judges(rdir) -> list[dict[str, Any]]:
+    """Judge model per stage, from the results files (scorecard/judges.py)."""
+    from scorecard.judges import stages
+
+    return [
+        {
+            "stage": r["stage"],
+            "judge role": r["role"]
+            + ("" if r["role_recorded"] or not r["model"] else " (default)"),
+            "judge model": r["model"] or f"{NOT_MEASURED}: stage not run",
+            "validated against human labels": "yes" if r["validated_against_humans"] else "no",
+            "source file": r["file"] or "-",
+        }
+        for r in stages(Path(rdir))
+    ]

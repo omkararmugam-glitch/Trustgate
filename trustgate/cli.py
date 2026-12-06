@@ -528,6 +528,12 @@ def rt_adaptive(
 @rt_app.command("benign")
 def rt_benign(
     config: list[str] = typer.Option(None, "--config", "-c", help="Default: every run."),
+    configs: str = typer.Option(
+        None,
+        "--configs",
+        help="Comma-separated subset of defense configurations, e.g. baseline,all "
+        "('all' = all_defenses, 'none' = baseline). Default: every run.",
+    ),
     allow_calls: bool = typer.Option(False, "--allow-calls", help="Required in a real run."),
     no_judge: bool = typer.Option(
         False, "--no-judge", help="Skip judging the answerable items (no answered-correctly rate)."
@@ -536,10 +542,14 @@ def rt_benign(
     """Benign look-alike queries per configuration -> results/redteam_benign_<config>.json:
     false refusals and answered-correctly on the answerable items, declines on the unanswerable
     ones (three separate numbers)."""
-    from redteam.analysis import load_benign, run_benign
-    from trustgate.config import is_mock, load_yaml
+    from redteam.analysis import load_benign, run_benign, select_configs
+    from trustgate.config import is_mock
 
-    names = config or list(load_yaml("redteam.yaml")["runs"])
+    try:
+        names = select_configs([*(config or []), *((configs or "").split(","))])
+    except ValueError as e:
+        typer.echo(str(e))
+        raise typer.Exit(2) from e
     items = load_benign()
     n_judge = 0 if no_judge else sum(1 for i in items if i.get("answerable"))
     if not is_mock() and not allow_calls:
@@ -862,9 +872,23 @@ def estimate(
     provider: list[str] = typer.Option(
         None, "--provider", "-p", help="With --compare: providers to compare."
     ),
+    remaining_: bool = typer.Option(
+        False,
+        "--remaining",
+        help="What is left of the active profile, per quota bucket: calls, tokens, days at the "
+        "daily limits, and which stages could move bucket. Estimates; reads files only.",
+    ),
 ) -> None:
     """Expected calls, tokens and days per model, for each run profile, vs the configured limits."""
     from trustgate import profiles
+
+    if remaining_:
+        from trustgate.remaining import remaining
+        from trustgate.remaining import render as render_left
+
+        r = remaining(profile=profiles.active_name())
+        typer.echo(json.dumps(r, indent=2) if as_json else render_left(r))
+        return
     from trustgate.estimate import build, render, render_compare
     from trustgate.estimate import compare as compare_fn
 
