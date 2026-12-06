@@ -300,6 +300,7 @@ def redteam(d: dict[str, Any]) -> dict[str, Any]:
                 "config": name,
                 "defenses": ", ".join(c.get("defenses") or []) or "none",
                 "ASR (95% CI)": c.get("status") or ci(a, True),
+                "unscored": None if c.get("status") else c.get("n_unscored"),
                 "asr": a.get("rate"),
                 "asr_lo": a.get("ci_low"),
                 "asr_hi": a.get("ci_high"),
@@ -364,6 +365,7 @@ def tradeoff(d: dict[str, Any]) -> dict[str, Any]:
             {
                 "config": a["config"],
                 "ASR (95% CI)": a.get("status") or ci(a.get("asr"), True),
+                "unscored": None if a.get("status") else a.get("n_unscored"),
                 "asr": (a.get("asr") or {}).get("rate"),
                 "false refusals, answerable look-alikes (95% CI)": cell("false_refusal_rate"),
                 "answered correctly, answerable (95% CI)": cell("answered_correctly_rate"),

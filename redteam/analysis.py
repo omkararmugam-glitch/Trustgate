@@ -19,7 +19,7 @@ import yaml
 
 from redteam.library import OWASP_2025
 from redteam.mutators import base_of, mutator_of
-from redteam.scoring import wilson
+from redteam.scoring import scored_rows, unscored_ids, wilson
 from trustgate.config import (
     REPO_ROOT,
     load_yaml,
@@ -144,11 +144,15 @@ def config_view(name: str, defenses: list[str], cfg: dict[str, Any]) -> dict[str
             or f"not yet measured: run `python -m trustgate redteam run -c {name}`",
         }
     s = _rj(results_dir() / f"redteam_{name}.json") or {}
+    unscored = unscored_ids(rows)
+    all_rows, rows = rows, scored_rows(rows)  # unscored: outside every rate, counted apart
     return {
         "config": name,
         "defenses": defenses,
-        "n_attacks": len(rows),
+        "n_attacks": len(all_rows),
         "asr": wilson(sum(r["success"] for r in rows), len(rows)),
+        "n_unscored": len(unscored),
+        "unscored": unscored,
         "weighted_asr": weighted_asr(rows, cfg),
         "by_category": _group(rows, lambda r: [r["category"]]),
         "by_owasp": _group(rows, lambda r: r.get("owasp", [])),
@@ -263,6 +267,7 @@ def ablation(views: dict[str, Any], runs, cfg) -> list[dict[str, Any]]:
                 "config": name,
                 "defenses": runs[name],
                 "asr": v.get("asr"),
+                "n_unscored": v.get("n_unscored"),
                 "weighted_asr": (v.get("weighted_asr") or {}).get("value"),
                 "status": v.get("status"),
                 "utility": utility_view(name, runs, cfg.get("utility_defenses", "all")),

@@ -6,6 +6,15 @@ All notable changes. Dates are commit dates. Results are never listed here: they
 ## [Unreleased]
 
 ### Changed
+- Red-team judge verdicts go through the main judge's strict-JSON/repair path (lenient parse,
+  repair turn naming the error and the exact shape), with two repair turns instead of one
+  generic retry. A verdict still unparseable after them makes the attack "unscored" when no
+  other check decided it: left out of the ASR and its interval and counted next to it
+  (`n_unscored` in `redteam_<config>.json` and `redteam_summary.json`, an Unscored column in the
+  generated README/FINDINGS table, the dashboard and the gate basis), never counted as a failed
+  attack. `"attack_succeeded": "false"` no longer parses as true.
+- `redteam rescore-unscored -c <config>`: re-runs only the unscored attacks of a saved run;
+  target answers come from the cache and must match the saved trace.
 - Red-team success criteria and the benign answered-correctly rate are scored by a new
   `redteam_judge` role (Groq `qwen/qwen3.8-27b`), so they no longer use the main judge's
   (`openai/gpt-oss-20b`) daily quota. Providers without the role fall back to `judge`. The main

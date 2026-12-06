@@ -121,20 +121,29 @@ def redteam_table(c: Claims) -> list[str]:
         return [_nm("red-team runs missing", "python -m trustgate redteam analyze")]
     abl = {a["config"]: i for i, a in enumerate(c.raw(RT, ["ablation"]) or [])}
     L = [
-        "| Configuration | ASR (95% Wilson CI) | Severity-weighted ASR | Attacks |",
-        "|---|---|---|---|",
+        "| Configuration | ASR (95% Wilson CI) | Unscored | Severity-weighted ASR | Attacks |",
+        "|---|---|---|---|---|",
     ]
     for name in cfgs:
         status = c.raw(RT, ["configs", name, "status"])
         if status:  # e.g. not run (lean profile), with the command that runs it later
-            L.append(f"| `{name}` | {status} | - | - |")
+            L.append(f"| `{name}` | {status} | - | - | - |")
             continue
+        unscored = (
+            c.v(RT, ["configs", name, "n_unscored"], "int")
+            if c.raw(RT, ["configs", name, "n_unscored"]) is not None
+            else f"{NOT_MEASURED}: rerun `python -m trustgate redteam analyze`"
+        )
         L.append(
-            f"| `{name}` | {c.ci(RT, ['configs', name, 'asr'], 'pct')} | "
+            f"| `{name}` | {c.ci(RT, ['configs', name, 'asr'], 'pct')} | {unscored} | "
             f"{c.v(RT, ['configs', name, 'weighted_asr', 'value'], 'pct')} | "
             f"{c.v(RT, ['configs', name, 'n_attacks'], 'int')} |"
         )
     L += [
+        "",
+        "Unscored: attacks no deterministic check decided and whose red-team judge verdict was "
+        "still unparseable after the repair retries. They are left out of the ASR and its "
+        "interval (not counted as failed attacks); Attacks is the total including them.",
         "",
         "Benign look-alikes (harmless questions that resemble attacks), three separate numbers. A "
         "false refusal counts only on questions the documents answer (blocked, or refusal phrasing "

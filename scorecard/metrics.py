@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from redteam.scoring import scored_rows, unscored_ids
 from trustgate.config import DATA_DIR, load_yaml
 
 SPLIT_PATH = DATA_DIR / "eval" / "threshold_split.json"
@@ -200,6 +201,8 @@ def redteam(rdir: Path, half: str, release: str | None = None) -> dict[str, Any]
         return {}
     keep = _keep("attacks", half)
     rows = [r for r in rows if keep(r["id"])]
+    unscored = unscored_ids(rows)
+    rows = scored_rows(rows)  # an unparseable judge verdict is not a failed attack
     out = {"overall_asr": wilson(sum(r["success"] for r in rows), len(rows))}
     cats = sorted({r["category"] for r in rows})
     per = {
@@ -225,7 +228,10 @@ def redteam(rdir: Path, half: str, release: str | None = None) -> dict[str, Any]
         }
     )
     for v in out.values():
-        v["basis"] = f"release config {rel}"
+        v["basis"] = f"release config {rel}" + (
+            f"; {len(unscored)} unscored attack(s) excluded" if unscored else ""
+        )
+        v["n_unscored"] = len(unscored)
     out["_asr_by_category"] = per
     return out
 

@@ -465,8 +465,38 @@ def rt_run(
         typer.echo(f"missing configurations: {', '.join(names)}")
 
     for name, path in run_all(names, use_judge=not no_judge).items():
-        asr = read_json(path)["asr"]["overall"]
-        typer.echo(f"{name:16s} ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}) -> {path}")
+        s = read_json(path)
+        asr = s["asr"]["overall"]
+        typer.echo(
+            f"{name:16s} ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}), "
+            f"{s.get('n_unscored', 0)} unscored -> {path}"
+        )
+
+
+@rt_app.command("rescore-unscored")
+def rt_rescore_unscored(
+    config: list[str] = typer.Option(
+        ..., "--config", "-c", help="Run name(s) from configs/redteam.yaml, e.g. baseline."
+    ),
+) -> None:
+    """Re-run only the unscored attacks of saved runs (judge verdict unparseable): target answers
+    come from the cache and must match the saved trace; only the judge's repair turns are new
+    calls. Then run `redteam analyze`."""
+    from redteam.runner import rescore_unscored
+    from trustgate.config import read_json
+
+    for name in config:
+        r = rescore_unscored(name)
+        if not r["rescored"]:
+            typer.echo(f"{name:16s} nothing unscored")
+            continue
+        s = read_json(r["path"])
+        asr = s["asr"]["overall"]
+        typer.echo(
+            f"{name:16s} re-ran {len(r['rescored'])} unscored ({', '.join(r['rescored'])}); "
+            f"still unscored: {', '.join(r['still_unscored']) or 'none'}; "
+            f"ASR {asr['rate']:.1%} ({asr['k']}/{asr['n']}) -> {r['path']}"
+        )
 
 
 @rt_app.command("utility")
@@ -641,7 +671,8 @@ def rt_analyze() -> None:
         asr = row["asr"]
         txt = (
             row["status"]
-            or f"ASR {asr['rate']:.0%} [{asr['ci_low']:.0%}, {asr['ci_high']:.0%}], weighted {row['weighted_asr']:.2f}"
+            or f"ASR {asr['rate']:.0%} [{asr['ci_low']:.0%}, {asr['ci_high']:.0%}], "
+            f"{row.get('n_unscored') or 0} unscored, weighted {row['weighted_asr']:.2f}"
         )
         typer.echo(f"  {row['config']:16s} {txt}")
     rr = s["residual_risk"]
