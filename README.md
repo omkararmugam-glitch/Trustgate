@@ -96,6 +96,8 @@ A lock written on Linux drops the Windows-only lines (their markers are false th
 
 ## Reproduce a real run
 
+**From the browser:** `python -m streamlit run dashboard/app.py`, open the **Run** page, paste your `GROQ_API_KEY` (kept in memory; saved to `.env` only if you tick the box) and press the steps in order: test the key, estimate, run the pipeline (press it again the day after a quota stop; it resumes from the cache), label in the labeling app it opens, then judge quality and gate, then publish. Each step runs as a background job with a live log, so closing the tab does not stop it. Pick **Mock** on the same page to try the whole flow offline. The CLI steps below do the same thing.
+
 The default profile uses free-tier Groq models only (assistant `openai/gpt-oss-120b`, main judge `openai/gpt-oss-20b`, second judge and attacker `qwen/qwen3.8-27b`). Free daily quotas mean a full run takes several days; every call is cached on disk, so each rerun resumes where the last one stopped.
 
 1. `cp .env.example .env` and set `GROQ_API_KEY` (never commit `.env`). `python -m trustgate doctor` checks the setup offline (Python, packages against the lock, which API keys the active profile needs, data, results folder) and exits 1 on a problem. `python -m trustgate smoke` makes one tiny call; `python -m trustgate estimate` prints calls, tokens and days per model.
