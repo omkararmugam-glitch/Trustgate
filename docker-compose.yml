@@ -1,0 +1,23 @@
+# docker compose up --build   ->  http://localhost:8501   (docs/DEPLOYMENT.md)
+services:
+  trustgate:
+    build:
+      context: .
+      args:
+        WITH_EMBEDDINGS: "1"
+    ports:
+      - "8501:8501"   # dashboard
+      - "8502:8502"   # labeling app (opened from the Run page)
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TRUSTGATE_REQUIRE_LOGIN: "1"        # set "0" only on a machine nobody else can reach
+      # TRUSTGATE_ALLOWED_EMAILS: "you@example.com,@yourcompany.com"
+    volumes:
+      # Results, caches and human labels outlive the container; a quota-stopped run resumes.
+      - ./results:/app/results
+      - ./.cache:/app/.cache
+      - ./data/labels:/app/data/labels
+      - ./.streamlit:/app/.streamlit:ro   # secrets.toml with [auth] (from secrets.toml.example)
+    restart: unless-stopped

@@ -16,6 +16,13 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   no status shows the reason instead of `None`.
 
 ### Added
+- Login and Docker deployment: `dashboard/auth.py` puts the dashboard and the labeling app behind
+  Streamlit's OpenID Connect login when `.streamlit/secrets.toml` has `[auth]`, with an email /
+  domain allow-list (`TRUSTGATE_ALLOWED_EMAILS` or `[trustgate] allowed_emails`).
+  `TRUSTGATE_REQUIRE_LOGIN=1` refuses to start without login configured (the Docker default).
+  `Dockerfile` (non-root, healthcheck, optional CPU embeddings) and `docker-compose.yml` with
+  mounted results, cache and labels. CI builds the image. Lock: `authlib`, `joserfc`. Guide:
+  docs/DEPLOYMENT.md.
 - Test any chatbot over HTTP: `configs/target.yaml` (`kind: http`, or `TRUSTGATE_TARGET=http`)
   describes the endpoint (URL, `${ENV}` headers, JSON body template with `{question}`,
   `{history}`, `{session_customer_id}`, dot paths to the answer and sources).

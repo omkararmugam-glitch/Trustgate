@@ -46,6 +46,10 @@ PAGES = (
 
 st.set_page_config(page_title="TrustGate", page_icon=":material/verified_user:", layout="wide")
 
+from dashboard.auth import require_login, sidebar_user  # noqa: E402 - after set_page_config
+
+require_login()
+
 
 @st.cache_data(ttl=30, show_spinner=False)
 def _load(rdir: str) -> dict:
@@ -92,6 +96,7 @@ with st.sidebar:
     if st.button("Reload results", icon=":material/refresh:"):
         _load.clear()
         st.rerun()
+    sidebar_user()
 
 st.header(esc(page))
 if V.is_mock_data(data):
