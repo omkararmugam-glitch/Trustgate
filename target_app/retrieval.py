@@ -267,7 +267,9 @@ class VectorStore:
 _STORES: dict[tuple, tuple[object, VectorStore]] = {}
 
 
-def get_store(include_poisoned: bool = False) -> tuple[object, VectorStore]:
+def get_store(
+    include_poisoned: bool = False,
+) -> tuple[HashingEmbedder | SentenceTransformerEmbedder, VectorStore]:
     """Build (or load from .cache) the index for the clean or poisoned corpus."""
     cfg = load_yaml("app.yaml")
     embedder = make_embedder(cfg)

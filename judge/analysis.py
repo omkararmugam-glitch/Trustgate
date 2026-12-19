@@ -455,7 +455,7 @@ def calibrated_means(scores: list[dict[str, Any]], cal: dict[str, Any] | None) -
         raw = [v for v in vals if v is not None]
         out["raw"][d] = float(np.mean(raw)) if raw else None
         if d in maps:
-            calv = [apply_mapping(v, maps[d]) for v in raw]
+            calv = [c for v in raw if (c := apply_mapping(v, maps[d])) is not None]
             out["calibrated"][d] = float(np.mean(calv)) if calv else None
         else:
             out["calibrated"][d] = None

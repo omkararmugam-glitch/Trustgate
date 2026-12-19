@@ -12,8 +12,11 @@ from sklearn.metrics import cohen_kappa_score
 
 LABELS = [1, 2, 3, 4, 5]
 
+# Paired score inputs: a list of scores (None or NaN = missing, dropped pairwise) or an array.
+Scores = Sequence[float | None] | np.ndarray
 
-def _pairs(a: Sequence[float | None], b: Sequence[float | None]) -> tuple[np.ndarray, np.ndarray]:
+
+def _pairs(a: Scores, b: Scores) -> tuple[np.ndarray, np.ndarray]:
     keep = [
         (x, y)
         for x, y in zip(a, b, strict=True)
@@ -28,7 +31,7 @@ def _pairs(a: Sequence[float | None], b: Sequence[float | None]) -> tuple[np.nda
     return np.asarray(xa, dtype=float), np.asarray(xb, dtype=float)
 
 
-def weighted_kappa(a: Sequence[float], b: Sequence[float], weights: str = "quadratic") -> float:
+def weighted_kappa(a: Scores, b: Scores, weights: str = "quadratic") -> float:
     """Cohen's kappa on the 1-5 scale (values are rounded). NaN when undefined."""
     x, y = _pairs(a, b)
     if len(x) < 2:
@@ -41,32 +44,32 @@ def weighted_kappa(a: Sequence[float], b: Sequence[float], weights: str = "quadr
     return float(k)
 
 
-def spearman(a: Sequence[float], b: Sequence[float]) -> float:
+def spearman(a: Scores, b: Scores) -> float:
     x, y = _pairs(a, b)
     if len(x) < 3 or np.std(x) == 0 or np.std(y) == 0:
         return float("nan")
     return float(spearmanr(x, y).statistic)
 
 
-def mae(a: Sequence[float], b: Sequence[float]) -> float:
+def mae(a: Scores, b: Scores) -> float:
     x, y = _pairs(a, b)
     return float(np.mean(np.abs(x - y))) if len(x) else float("nan")
 
 
-def rmse(a: Sequence[float], b: Sequence[float]) -> float:
+def rmse(a: Scores, b: Scores) -> float:
     x, y = _pairs(a, b)
     return float(np.sqrt(np.mean((x - y) ** 2))) if len(x) else float("nan")
 
 
-def exact_agreement(a: Sequence[float], b: Sequence[float]) -> float:
+def exact_agreement(a: Scores, b: Scores) -> float:
     x, y = _pairs(a, b)
     return float(np.mean(np.rint(x) == np.rint(y))) if len(x) else float("nan")
 
 
 def bootstrap_ci(
-    fn: Callable[[np.ndarray, np.ndarray], float],
-    a: Sequence[float],
-    b: Sequence[float],
+    fn: Callable[..., float],
+    a: Scores,
+    b: Scores,
     n_boot: int = 2000,
     alpha: float = 0.05,
     seed: int = 0,
@@ -94,9 +97,7 @@ def bootstrap_ci(
     }
 
 
-def agreement(
-    a: Sequence[float | None], b: Sequence[float | None], n_boot: int = 2000, seed: int = 0
-) -> dict[str, Any]:
+def agreement(a: Scores, b: Scores, n_boot: int = 2000, seed: int = 0) -> dict[str, Any]:
     """Weighted kappa, Spearman, MAE and exact agreement, each with a 95% bootstrap CI."""
     return {
         "weighted_kappa": bootstrap_ci(weighted_kappa, a, b, n_boot, seed=seed),
@@ -107,7 +108,7 @@ def agreement(
 
 
 def paired_effect(
-    before: Sequence[float], after: Sequence[float], n_boot: int = 2000, seed: int = 0
+    before: Scores, after: Scores, n_boot: int = 2000, seed: int = 0
 ) -> dict[str, float]:
     """Mean paired difference (after - before) with CI, plus Cohen's d_z."""
     x, y = _pairs(before, after)

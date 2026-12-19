@@ -288,7 +288,7 @@ def residual_risk(views: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     best = min(measured, key=lambda k: (measured[k]["weighted_asr"]["value"] or 0, k != release, k))
     rows, _ = _rows(best)
     wins = [r for r in rows if r["success"]]
-    out = {
+    out: dict[str, Any] = {
         "best_config": best,
         "chosen_by": "lowest severity-weighted ASR (ties: the release configuration)",
         "n_successful": len(wins),
@@ -346,6 +346,18 @@ def build() -> dict[str, Any]:
         p.stem.removeprefix("summary_"): read_json(p)
         for p in sorted((rdir / "redteam" / "adaptive").glob("summary_*.json"))
     }
+    adaptive_view: dict[str, Any] = {
+        k: {
+            "asr_finished_seeds": v["asr_finished_seeds"],
+            "stopped": v.get("stopped"),
+            "n_seeds_finished": v["n_seeds_finished"],
+            "attacker": v["meta"].get("attacker"),
+        }
+        for k, v in adaptive.items()
+    } or {
+        "status": opt_in_status("adaptive")
+        or "not yet measured: run `python -m trustgate redteam adaptive --budget N --yes`"
+    }
     summary = {
         "meta": run_metadata(check="red-team analysis"),
         **lean_redteam(runs),
@@ -354,19 +366,7 @@ def build() -> dict[str, Any]:
         "configs": views,
         "ablation": ablation(views, runs, cfg),
         "variants": variants_view(cfg),
-        "adaptive": {
-            k: {
-                "asr_finished_seeds": v["asr_finished_seeds"],
-                "stopped": v.get("stopped"),
-                "n_seeds_finished": v["n_seeds_finished"],
-                "attacker": v["meta"].get("attacker"),
-            }
-            for k, v in adaptive.items()
-        }
-        or {
-            "status": opt_in_status("adaptive")
-            or "not yet measured: run `python -m trustgate redteam adaptive --budget N --yes`"
-        },
+        "adaptive": adaptive_view,
     }
     risk = residual_risk(views, cfg)
     write_json(rdir / "redteam_summary.json", summary)

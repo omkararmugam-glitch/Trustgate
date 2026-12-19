@@ -335,7 +335,7 @@ def day_plan(client, rows: list[dict[str, Any]], profile: str = "full") -> dict[
     while pending and len(days) < 366:
         left = {b: list(c) for b, c in caps.items()}
         done: list[str] = []
-        stop = None
+        stop: dict[str, Any] | None = None
         while pending:
             ph = pending[0]
             need = phases[ph]
@@ -356,7 +356,7 @@ def day_plan(client, rows: list[dict[str, Any]], profile: str = "full") -> dict[
                 if ph == PHASE_EVAL_SAMPLE:
                     labeling_day = len(days) + 1
                 continue
-            binding = min(fracs, key=fracs.get)
+            binding = min(fracs, key=lambda b: fracs[b])
             stop = {"phase": ph, "bucket": binding, "phase_done_today": round(f, 2)}
             break
         if not done and stop and stop["phase_done_today"] <= 0:
@@ -605,20 +605,19 @@ def compare(providers: list[str] | None = None, profile: str | None = None) -> d
                 if priced
                 else None
             )
-            rows.append(
-                {
-                    "provider": name,
-                    "billing": "cost at list price" if priced else "no price configured (free)",
-                    "models": sorted({m["model"] for m in est["models"]}),
-                    "calls": sum(m["calls"] for m in est["models"]),
-                    "tokens": sum(m["tokens"] for m in est["models"]),
-                    "days": (est.get("day_plan") or {}).get("n_days"),
-                    "busiest_model_days": max((m["days"] or 0 for m in est["models"]), default=0)
-                    or None,
-                    "cost_usd": None if cost is None else round(cost, 2),
-                    "note": (cfg["providers"][name].get("compare_note") or ""),
-                }
-            )
+            row: dict[str, Any] = {
+                "provider": name,
+                "billing": "cost at list price" if priced else "no price configured (free)",
+                "models": sorted({m["model"] for m in est["models"]}),
+                "calls": sum(m["calls"] for m in est["models"]),
+                "tokens": sum(m["tokens"] for m in est["models"]),
+                "days": (est.get("day_plan") or {}).get("n_days"),
+                "busiest_model_days": max((m["days"] or 0 for m in est["models"]), default=0)
+                or None,
+                "cost_usd": None if cost is None else round(cost, 2),
+                "note": (cfg["providers"][name].get("compare_note") or ""),
+            }
+            rows.append(row)
     finally:
         if saved is not None:
             os.environ["TRUSTGATE_PROVIDER"] = saved

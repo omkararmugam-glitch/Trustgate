@@ -223,7 +223,7 @@ def run(
             break
     finished = [s for s in per_seed if s["status"] in ("success", "failed")]
     k = sum(1 for s in finished if s["status"] == "success")
-    summary = {
+    summary: dict[str, Any] = {
         "meta": run_metadata(
             check="adaptive red team",
             config=config,

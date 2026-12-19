@@ -56,8 +56,7 @@ def collect(half: str = "all", release: str | None = None) -> dict[str, Any]:
         sources["judge"] = (
             f"{SOURCES['judge_report']} ({jr['meta']['mode']}, {jr['meta']['timestamp']})"
         )
-    if rt_runs.get(release):
-        r = rt_runs[release]
+    if r := rt_runs.get(release):
         sources["redteam"] = (
             f"redteam_{release}.json ({r['meta']['mode']}, {r['meta']['timestamp']})"
         )

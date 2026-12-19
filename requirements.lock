@@ -62,7 +62,7 @@ platformdirs==4.14.8
 pluggy==1.6.0
 pre-commit==4.7.0
 protobuf==7.36.2
-pyarrow==17.0.0
+pyarrow==21.0.0
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pycparser==3.12
