@@ -955,6 +955,18 @@ def status(
 
 
 @app.command()
+def doctor() -> None:
+    """Offline preflight before a run: Python version, packages vs the lock, API keys the active
+    profile needs (set or not, never shown), data files, results folder. Exit 1 on a problem."""
+    from trustgate.doctor import FAIL, render, run_all
+
+    checks = run_all()
+    typer.echo(render(checks))
+    if any(c.status == FAIL for c in checks):
+        raise typer.Exit(1)
+
+
+@app.command()
 def usage() -> None:
     """Show LLM calls, cache hits, tokens and spend from the usage log."""
     from trustgate.llm_client import usage_summary

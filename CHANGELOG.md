@@ -5,6 +5,21 @@ All notable changes. Dates are commit dates. Results are never listed here: they
 
 ## [Unreleased]
 
+### Fixed
+- CI: `.python-version` is `3.12` instead of `3.12.10`, which has no `setup-python` build for
+  `ubuntu-latest` (Ubuntu 26.04), so both jobs failed at setup.
+- Python 3.13: `pyarrow` 17.0.0 -> 21.0.0 in `requirements.lock` (17 has no 3.13 wheels and
+  failed to build). `test-and-gate` now runs on 3.12 and 3.13.
+- `mypy` is clean (62 errors -> 0). Real fixes among them: the judge retry path no longer
+  crashes on a response with no `stop_reason`; drafting eval items names a doc with no
+  `Doc ID:` line instead of failing with `AttributeError`; a benign-check cell with a block but
+  no status shows the reason instead of `None`.
+
+### Added
+- `trustgate doctor`: offline preflight before a run (Python version, installed packages vs
+  `requirements.lock`, the API keys the active profile's roles need, data files, results
+  folder). Exit 1 on a problem; key values are never printed. Runs in CI in mock mode.
+
 ### Changed
 - Red-team judge verdicts go through the main judge's strict-JSON/repair path (lenient parse,
   repair turn naming the error and the exact shape), with two repair turns instead of one
