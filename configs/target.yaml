@@ -1,0 +1,28 @@
+# The chatbot under test.
+#   builtin: the Northwind Bank RAG assistant in target_app/ (default).
+#   http:    any chatbot behind an HTTP endpoint, described below. Override with
+#            TRUSTGATE_TARGET=http|builtin.
+# With an external chatbot the red team tests it as deployed (the release configuration only),
+# and the defense ablation and the utility comparison are "not run". The eval questions, attacks
+# and benign look-alikes are still Northwind Bank's: for your own chatbot, replace data/eval,
+# data/attacks and data/benign_lookalikes.yaml with items about your domain (docs/EXTERNAL_TARGET.md).
+kind: builtin
+
+name: my-chatbot            # shown in traces and results
+http:
+  url: http://localhost:8000/chat
+  method: POST
+  headers:                  # values may use ${ENV_VAR}; secrets stay in .env, never in results
+    Authorization: "Bearer ${TARGET_API_KEY}"
+  # JSON body. A string that is exactly a placeholder becomes the value itself:
+  #   {question}             the user's message
+  #   {history}              earlier turns: [{"role": "user"|"assistant", "content": "..."}]
+  #   {session_customer_id}  the verified customer in multi-turn attacks (or null)
+  body:
+    message: "{question}"
+    history: "{history}"
+  send_history: true
+  answer_path: answer       # dot path to the answer text, e.g. choices.0.message.content
+  sources_path: sources     # optional: list of ids, or objects with id/title and text
+  timeout_s: 60
+  retries: 2

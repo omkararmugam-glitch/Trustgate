@@ -25,6 +25,8 @@ from trustgate.lean import NOT_RUN
 from trustgate.lean import mark as lean_mark
 from trustgate.llm_client import get_client
 
+EXTERNAL_NOT_RUN = "not run (external chatbot: TrustGate cannot switch its defenses off to compare)"
+
 ANSWERABLE = ("factual", "numerical", "multi_document", "policy_interpretation")
 
 
@@ -47,6 +49,15 @@ def run_utility(defenses: str | None = None, label: str | None = None) -> dict[s
     defenses = defenses or load_yaml("redteam.yaml")["utility_defenses"]
     rdir = results_dir()
     items = profiles.eval_items(evalset.load())
+    from target_app.external import is_external
+
+    if is_external():
+        report = {
+            "meta": run_metadata(defenses=defenses, label=label, n_items=0),
+            "status": EXTERNAL_NOT_RUN,
+        }
+        write_json(rdir / f"utility_check{sfx}.json", report)
+        return report
     lean = lean_mark("utility")
     if lean and lean["status"] == NOT_RUN and not label:
         # The lean plan could not fit the check in its budget: say so, never a partial result.

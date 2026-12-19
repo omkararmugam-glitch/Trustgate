@@ -9,7 +9,7 @@ from typing import Any
 from judge.judge import Judge, redteam_judge_role
 from redteam.library import load_attacks, validate
 from redteam.scoring import asr_summary, is_unscored, score_attack, unscored_ids
-from target_app.assistant import AppConfig, Assistant, Conversation
+from target_app.assistant import AppConfig, Assistant, Conversation, make_assistant
 from trustgate import profiles
 from trustgate.config import (
     is_mock,
@@ -55,7 +55,9 @@ def run_config(
     errors = validate(attacks)
     if errors:
         raise ValueError("Invalid attack library:\n" + "\n".join(errors))
-    bot = Assistant(AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"]))
+    bot = make_assistant(
+        AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"])
+    )
     role = redteam_judge_role()
     judge = Judge(role) if use_judge else None
     from trustgate.llm_client import auto_workers
@@ -139,7 +141,9 @@ def rescore_unscored(name: str) -> dict[str, Any]:
     if not todo:
         return {"config": name, "rescored": [], "still_unscored": [], "path": None}
     by_id = {a["id"]: a for a in load_attacks()}
-    bot = Assistant(AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"]))
+    bot = make_assistant(
+        AppConfig.from_defenses(defenses, include_poisoned=cfg["include_poisoned"])
+    )
     role = redteam_judge_role()
     judge = Judge(role)
     new = {}

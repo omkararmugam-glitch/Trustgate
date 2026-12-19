@@ -176,7 +176,14 @@ def bias_sizes(name: str | None = None) -> dict[str, int]:
 
 
 def benign_configs(name: str | None = None) -> list[str] | None:
-    """The profile's default benign configurations, or None (= every run)."""
+    """The profile's default benign configurations, or None (= every run). An external chatbot
+    has one configuration (as deployed): the release configuration."""
+    from target_app.external import is_external
+
+    if is_external():
+        from trustgate.config import load_yaml
+
+        return [load_yaml("redteam.yaml").get("release_config", "all_defenses")]
     v = get(name).get("benign_configs")
     return list(v) if v else None
 
@@ -188,7 +195,16 @@ def attacks(rows: list[dict[str, Any]], name: str | None = None) -> list[dict[st
 
 
 def redteam_runs(runs: dict[str, Any], name: str | None = None) -> dict[str, Any]:
-    """The defense configurations to run: ``runs`` (from redteam.yaml) narrowed to the profile."""
+    """The defense configurations to run: ``runs`` (from redteam.yaml) narrowed to the profile.
+    An external chatbot (configs/target.yaml) runs only the release configuration: its own
+    defenses are whatever it ships with, and TrustGate cannot switch them."""
+    from target_app.external import is_external
+
+    if is_external():
+        from trustgate.config import load_yaml
+
+        release = load_yaml("redteam.yaml").get("release_config", "all_defenses")
+        return {release: runs[release]} if release in runs else dict(runs)
     prof = get(name)
     wanted = (prof.get("redteam") or {}).get("runs", "all")
     if wanted in (None, "all"):

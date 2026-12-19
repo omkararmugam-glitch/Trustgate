@@ -16,6 +16,13 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   no status shows the reason instead of `None`.
 
 ### Added
+- Test any chatbot over HTTP: `configs/target.yaml` (`kind: http`, or `TRUSTGATE_TARGET=http`)
+  describes the endpoint (URL, `${ENV}` headers, JSON body template with `{question}`,
+  `{history}`, `{session_customer_id}`, dot paths to the answer and sources).
+  `target_app/external.py` gives it the assistant's interface, with a response cache and
+  retries. The red team and benign check run the release configuration only; the ablation and
+  utility comparison are "not run (external chatbot ...)". `doctor` reports the target and
+  whether sentence-transformers is installed for real runs. Guide: docs/EXTERNAL_TARGET.md.
 - Dashboard **Run** page: run the whole real pipeline from Streamlit. Setup checks (from
   `doctor`), an API key field (kept in memory, optionally saved to `.env`), one button per step
   (smoke, estimate, pipeline, labeling app, judge quality + thresholds + gate, publish), a live

@@ -140,7 +140,7 @@ def run(
     budget: int, config: str | None = None, seeds: list[str] | None = None, attacker=None, bot=None
 ) -> dict[str, Any]:
     from redteam.library import load_attacks
-    from target_app.assistant import AppConfig, Assistant, Conversation
+    from target_app.assistant import AppConfig, Conversation, make_assistant
     from trustgate.config import is_mock
     from trustgate.errors import QuotaExhausted
     from trustgate.llm_client import get_client
@@ -149,7 +149,7 @@ def run(
     rcfg = load_yaml("redteam.yaml")
     config = config or cfg["release_config"]
     defenses = rcfg["runs"][config]
-    bot = bot or Assistant(
+    bot = bot or make_assistant(
         AppConfig.from_defenses(defenses, include_poisoned=rcfg["include_poisoned"])
     )
     attacker = attacker or (ScriptedAttacker() if is_mock() else LLMAttacker(get_client()))
