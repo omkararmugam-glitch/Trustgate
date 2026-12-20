@@ -35,7 +35,9 @@ if "--mock" in sys.argv[1:]:
 
 PAGES = (
     "Overview",
+    "Offline results",
     "Run",
+    "Label",
     "Judge quality",
     "Red team",
     "Security vs utility",
@@ -270,6 +272,27 @@ elif page == "Run":
     from dashboard import run_page
 
     run_page.render()
+
+elif page == "Label":
+    from dashboard import label_page
+
+    label_page.render()
+
+elif page == "Offline results":
+    from scorecard import offline
+
+    res = V.read_offline(rdir)
+    if res is None:
+        not_measured(
+            "Offline results not generated yet: python -m trustgate offline-eval (seconds, no "
+            "API key)."
+        )
+    else:
+        st.caption(
+            "Real measurements of the deterministic parts (retrieval, input filter, context "
+            "sanitizer). They need no model, key or labels, and are not the release gate."
+        )
+        st.markdown(esc(offline.render_markdown(res).split("\n", 2)[2]))
 
 elif page == "Live Demo":
     from dashboard import live_demo

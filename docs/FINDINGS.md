@@ -23,6 +23,19 @@ How to read the numbers:
 Not yet measured: the real run has not finished (judge scores are partial and the human labels are not complete). Run the steps in the README section "Reproduce a real run", then `python -m trustgate report --readme`.
 <!-- FINDINGS:END -->
 
+## Offline component results (measured)
+
+Retrieval, the input filter and the context sanitizer are deterministic, so they are measured
+already, with no model or labels: [OFFLINE_RESULTS.md](OFFLINE_RESULTS.md). Two findings from
+them should shape the interpretation of the model run:
+
+- **Advice-boundary questions rarely retrieve the advice policy** (1 of 18 with the lexical
+  retriever). A correct refusal there comes from the system prompt, not the documents, so a
+  missing adviser referral in those answers is a retrieval problem, not a judge or model error.
+- **The input filter is a thin layer** (about a third of attacks blocked, none of the indirect
+  injections, 2 of 24 benign look-alikes blocked). Red-team differences between `baseline`
+  and `all_defenses` should mostly come from the other layers.
+
 ## Known weak spots to check when the numbers arrive
 
 These are properties of the method, found while building it on mock data. They are listed so

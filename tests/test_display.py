@@ -69,7 +69,14 @@ def _markdown_calls(path: Path) -> list[ast.Call]:
 
 
 @pytest.mark.parametrize(
-    "page", ["judge/label_app.py", "dashboard/app.py", "dashboard/live_demo.py"]
+    "page",
+    [
+        "judge/label_app.py",
+        "judge/label_ui.py",
+        "dashboard/app.py",
+        "dashboard/live_demo.py",
+        "dashboard/label_page.py",
+    ],
 )
 def test_streamlit_pages_escape_dynamic_markdown(page):
     """Every markdown call with dynamic text routes each interpolated value through esc()."""

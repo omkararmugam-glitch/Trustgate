@@ -5,6 +5,19 @@ All notable changes. Dates are commit dates. Results are never listed here: they
 
 ## [Unreleased]
 
+### Added
+- `trustgate offline-eval`: real measurements that need no model, key or labels (retrieval
+  hit rate on the eval set, input-filter blocks on the attack library vs false blocks on the
+  benign look-alikes, the context sanitizer on poisoned documents) ->
+  `results/offline_eval.json` and the generated `docs/OFFLINE_RESULTS.md`; dashboard page
+  "Offline results". The Run page's publish step regenerates it.
+- Dashboard "Label" page: the blind labeling screen inside the dashboard, so labeling works on a
+  hosted dashboard where the standalone app's second port is unreachable. The screen is shared
+  with the standalone app (`judge/label_ui.py`).
+- Save / restore progress: `trustgate backup` / `trustgate restore` and a panel on the Run page.
+  One zip holds results, the LLM answer cache, quota counters and labels (never `.env` or
+  secrets); restore writes only those paths and merges labels per item.
+
 ### Fixed
 - CI: `.python-version` is `3.12` instead of `3.12.10`, which has no `setup-python` build for
   `ubuntu-latest` (Ubuntu 26.04), so both jobs failed at setup.

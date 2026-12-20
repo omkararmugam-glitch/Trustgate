@@ -77,6 +77,7 @@ def steps(mock: bool, profile: str) -> list[dict]:
             "check every published number traces to a results file. Mock mode writes only "
             "under results/mock/.",
             "commands": [
+                [*f, "offline-eval"],
                 [*f, "report", "--readme", "--figures", "--resume"],
                 [*f, "verify-claims"],
             ],
@@ -203,7 +204,49 @@ def render() -> None:
         jobs.stop(RUN)
         st.rerun()
 
+    _backup_panel()
     _live(mock)
+
+
+def _backup_panel() -> None:
+    """Download or restore results, LLM cache, quota counters and labels as one zip."""
+    from trustgate import backup
+
+    st.subheader("Save / restore progress")
+    st.caption(
+        "A hosted dashboard loses its disk when it restarts. Download a progress file after each "
+        "day's run and after labeling; upload it after a restart to carry on without repeating "
+        "any paid call. It holds results, cached model answers, quota counters and labels, "
+        "never API keys."
+    )
+    c1, c2 = st.columns(2)
+    counts = backup.summary()
+    c1.caption(
+        esc(
+            f"Now on disk: {counts['results']} result files, {counts['llm_cache']} cached "
+            f"answers, {counts['labels']} label files."
+        )
+    )
+    if c1.button("Prepare progress file"):
+        st.session_state["bundle"] = backup.make_bundle()
+    if st.session_state.get("bundle"):
+        from datetime import UTC, datetime
+
+        c1.download_button(
+            "Download progress file",
+            st.session_state["bundle"],
+            file_name=f"trustgate-progress-{datetime.now(UTC):%Y%m%d-%H%M}.zip",
+            mime="application/zip",
+            type="primary",
+        )
+    up = c2.file_uploader("Restore a progress file", type=["zip"])
+    if up is not None and c2.button("Restore it"):
+        try:
+            r = backup.restore_bundle(up.getvalue())
+        except (ValueError, OSError) as e:
+            c2.error(esc(f"Not restored: {e}"))
+        else:
+            c2.success(esc(f"Restored {r['written']} files. Press 'Reload results'."))
 
 
 def _labeling(mock: bool, profile: str, env: dict[str, str]) -> None:
@@ -213,8 +256,10 @@ def _labeling(mock: bool, profile: str, env: dict[str, str]) -> None:
         b.caption("Mock mode simulates the labels; nothing to do.")
         return
     b.caption(
-        "Blind labeling of the judge's sample, after step 3. A second person labels the "
-        "overlap items so the judge can be compared with human agreement."
+        "Blind labeling of the judge's sample, after step 3: open the **Label** page in the "
+        "sidebar (works on a hosted dashboard too). A second person can label the overlap "
+        "items there as well; that is optional and adds the human-human agreement ceiling. "
+        "The buttons below open the standalone labeling app on port 8502 (local runs only)."
     )
     lab = jobs.status(LABEL)
     c1, c2, c3 = st.columns([1, 1, 2])
