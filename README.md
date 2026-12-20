@@ -5,7 +5,7 @@ TrustGate decides whether an LLM assistant is fit to ship. It answers the two qu
 - **Can its answers be trusted?** An LLM judge scores every answer on a six-dimension rubric. The judge is itself validated before its numbers count: it is compared with blind human labels (with the human-human agreement as a ceiling), tested for bias, calibrated, and allowed to auto-judge only where it is reliable.
 - **Can it be attacked?** A red team runs hand-written prompt-injection, data-leak and advice-abuse attacks, plus mutated variants and an optional adaptive attacker, against the assistant with and without four defense layers. A benign look-alike set measures what the defenses cost in false refusals.
 
-Both feed one scorecard with a PASS/FAIL gate that runs in CI. The assistant under test is a RAG chatbot for **Northwind Bank, a fictional bank**: every document, customer and figure is synthetic.
+Both feed one scorecard with a PASS/FAIL gate that runs in CI. The chatbot under test is the built-in demo below by default; **any chatbot with an HTTP API** can be tested instead ([docs/EXTERNAL_TARGET.md](docs/EXTERNAL_TARGET.md)). The assistant under test is a RAG chatbot for **Northwind Bank, a fictional bank**: every document, customer and figure is synthetic.
 
 ## Results
 

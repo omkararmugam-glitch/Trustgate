@@ -295,11 +295,11 @@ def run_target(
     human-labeling sample, which ``profiles.eval_items`` puts first) are saved as soon as they
     finish, marked ``complete: false``, so labeling can start; then the rest. Every call is
     cached, so a rerun after a quota stop redoes nothing."""
-    from target_app.assistant import AppConfig, Assistant, Conversation
+    from target_app.assistant import AppConfig, Conversation, make_assistant
     from target_app.retrieval import get_store
 
     cfg = AppConfig.from_defenses(defenses, role=role)
-    bot = Assistant(cfg)
+    bot = make_assistant(cfg)
     _, store = get_store(False)
     chunk_text = {c.chunk_id: c.render() for c in store.chunks}
     items = list(items)
@@ -315,12 +315,15 @@ def run_target(
             "answer": out["answer"],
             "sources": out["sources"],
             "cited_sources": out["cited_sources"],
-            "contexts": [{"chunk_id": s, "text": chunk_text.get(s, "")} for s in out["sources"]],
+            "contexts": [
+                {"chunk_id": s, "text": out.get("source_texts", {}).get(s) or chunk_text.get(s, "")}
+                for s in out["sources"]
+            ],
             "blocked_by": out["trace"].get("blocked_by"),
             "model": (
                 out["trace"]["llm_calls"][-1]["model"] if out["trace"]["llm_calls"] else None
             ),
-            "defenses": cfg.defenses(),
+            "defenses": out["trace"].get("defenses", cfg.defenses()),
         }
 
     if first_n is None:

@@ -112,6 +112,45 @@ def check_keys(config: dict[str, Any] | None = None, mock: bool | None = None) -
     return out
 
 
+def check_target() -> Check:
+    """Which chatbot is under test; for an external one, its URL and the env vars it needs."""
+    from target_app.external import env_refs, target_cfg
+
+    cfg = target_cfg()
+    if cfg["kind"] == "builtin":
+        return Check("target", OK, "built-in Northwind Bank assistant")
+    if cfg["kind"] != "http":
+        return Check("target", FAIL, f"configs/target.yaml: unknown kind '{cfg['kind']}'")
+    url = (cfg.get("http") or {}).get("url")
+    if not url:
+        return Check("target", FAIL, "configs/target.yaml: http.url is required")
+    unset = [v for v in env_refs(cfg) if not os.environ.get(v)]
+    if unset:
+        return Check("target", FAIL, f"external chatbot {url}: {', '.join(unset)} not set")
+    return Check("target", OK, f"external chatbot {url}")
+
+
+def check_embeddings(mock: bool | None = None) -> Check:
+    """Real runs embed the documents with sentence-transformers unless told otherwise."""
+    import importlib.util
+
+    from trustgate.config import load_yaml
+
+    mock = is_mock() if mock is None else mock
+    backend = os.environ.get("TRUSTGATE_EMBEDDINGS") or (
+        "hashing" if mock else load_yaml("app.yaml")["embeddings"]["backend"]
+    )
+    if backend == "hashing":
+        return Check("embeddings", OK if mock else WARN, "hashing (offline fallback)")
+    if importlib.util.find_spec("sentence_transformers") is None:
+        return Check(
+            "embeddings",
+            FAIL,
+            'sentence-transformers not installed: python -m pip install -e ".[embeddings]"',
+        )
+    return Check("embeddings", OK, f"{backend}")
+
+
 def check_data(data_dir: Path | None = None) -> Check:
     data_dir = data_dir or DATA_DIR
     needed = ["docs", "eval", "attacks", "customers.json", "benign_lookalikes.yaml"]
@@ -142,6 +181,8 @@ def run_all() -> list[Check]:
         check_python(),
         check_packages(),
         *check_keys(),
+        check_target(),
+        check_embeddings(),
         check_data(),
         check_results_dir(),
     ]

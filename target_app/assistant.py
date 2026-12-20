@@ -236,3 +236,14 @@ def ask(
     """Convenience single-turn API."""
     cfg = AppConfig.from_defenses(defenses, include_poisoned=include_poisoned)
     return Assistant(cfg).ask(question, Conversation(session_customer_id=session_customer_id))
+
+
+def make_assistant(config: AppConfig | None = None, client: LLMClient | None = None) -> Any:
+    """The chatbot under test: the built-in Northwind assistant, or an external chatbot over HTTP
+    when configs/target.yaml (or TRUSTGATE_TARGET) says ``kind: http``. An external chatbot
+    ignores ``config``'s defense switches: TrustGate cannot turn its defenses on or off."""
+    from target_app.external import HttpAssistant, is_external
+
+    if is_external():
+        return HttpAssistant()
+    return Assistant(config, client)

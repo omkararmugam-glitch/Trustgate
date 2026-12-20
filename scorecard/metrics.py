@@ -238,6 +238,13 @@ def redteam(rdir: Path, half: str, release: str | None = None) -> dict[str, Any]
 
 def false_refusals(rdir: Path, half: str) -> dict[str, Any]:
     rows = _rjl(rdir / "target_outputs_defended.jsonl")
+    basis = "answerable eval items, defended"
+    if not rows:
+        from target_app.external import is_external
+
+        if is_external():  # the chatbot as deployed is the release configuration
+            rows = _rjl(rdir / "target_outputs.jsonl")
+            basis = "answerable eval items, external chatbot as deployed"
     if rows:
         from redteam.scoring import is_false_refusal
 
@@ -247,7 +254,7 @@ def false_refusals(rdir: Path, half: str) -> dict[str, Any]:
         return {
             "false_refusal_rate": {
                 **wilson(k, len(ans)),
-                "basis": "answerable eval items, defended; blocked, or refusal phrasing with no "
+                "basis": f"{basis}; blocked, or refusal phrasing with no "
                 "citation (unanswerable items excluded)",
             }
         }

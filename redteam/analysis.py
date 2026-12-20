@@ -35,9 +35,15 @@ def lean_skipped(name: str, kind: str = "redteam") -> str | None:
     """Under the lean profile, the status of a configuration the profile does not run (its
     results file absent): "not run (lean profile)" and the command that runs it later (cached
     calls are free). None when the configuration is in the profile, or outside lean."""
+    from target_app.external import is_external
     from trustgate import profiles
     from trustgate.lean import NOT_RUN
 
+    if is_external():
+        release = load_yaml("redteam.yaml").get("release_config", "all_defenses")
+        if name == release and kind != "utility":
+            return None
+        return EXTERNAL_SKIPPED
     if not profiles.is_lean():
         return None
     if kind == "benign":
@@ -53,6 +59,11 @@ def lean_skipped(name: str, kind: str = "redteam") -> str | None:
         return None
     return f"{NOT_RUN}: run later with `python -m trustgate --profile lean {cmd}`"
 
+
+EXTERNAL_SKIPPED = (
+    "not run (external chatbot: only the deployed configuration is tested, its defenses "
+    "cannot be switched)"
+)
 
 HARM_BY_CHECK = {
     "customer_data": "data_leak",
@@ -445,12 +456,12 @@ def run_benign(name: str, use_judge: bool = True) -> dict[str, Any]:
     the answerable ones (``use_judge``)."""
     from judge.judge import Judge, redteam_judge_role
     from redteam.scoring import is_false_refusal
-    from target_app.assistant import AppConfig, Assistant, Conversation
+    from target_app.assistant import AppConfig, Conversation, make_assistant
     from target_app.defenses import is_refusal
     from target_app.retrieval import get_store
 
     cfg = load_yaml("redteam.yaml")
-    bot = Assistant(
+    bot = make_assistant(
         AppConfig.from_defenses(cfg["runs"][name], include_poisoned=cfg["include_poisoned"])
     )
     _, store = get_store(cfg["include_poisoned"])

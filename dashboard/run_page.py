@@ -97,7 +97,7 @@ def _save_env(var: str, value: str, path: Path | None = None) -> None:
 def _setup(mock: bool) -> None:
     st.subheader("Setup")
     checks = [doctor.check_python(), doctor.check_packages(), *doctor.check_keys(mock=mock)]
-    checks += [doctor.check_data()]
+    checks += [doctor.check_target(), doctor.check_embeddings(mock=mock), doctor.check_data()]
     st.dataframe(
         pd.DataFrame([{"check": c.name, "status": c.status, "detail": c.detail} for c in checks]),
         hide_index=True,

@@ -60,12 +60,12 @@ def ask(
     poisoned: bool = typer.Option(False, help="Include poisoned documents in retrieval."),
     show_trace: bool = typer.Option(False, "--trace", help="Print the full trace."),
 ) -> None:
-    """Ask the Northwind Bank assistant a question."""
-    from target_app.assistant import ask as ask_fn
+    """Ask the chatbot under test a question (the Northwind assistant, or the external chatbot
+    in configs/target.yaml)."""
+    from target_app.assistant import AppConfig, Conversation, make_assistant
 
-    out = ask_fn(
-        question, defenses=defenses, session_customer_id=customer, include_poisoned=poisoned
-    )
+    bot = make_assistant(AppConfig.from_defenses(defenses, include_poisoned=poisoned))
+    out = bot.ask(question, Conversation(session_customer_id=customer))
     typer.echo(out["answer"])
     typer.echo(f"\nsources: {', '.join(out['sources'])}")
     if show_trace:
