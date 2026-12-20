@@ -16,6 +16,9 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   no status shows the reason instead of `None`.
 
 ### Added
+- Streamlit Community Cloud: `requirements.txt` (points at the lock), root-level secrets are
+  copied into the environment so background jobs see them, and a deploy guide in
+  docs/DEPLOYMENT.md.
 - Login and Docker deployment: `dashboard/auth.py` puts the dashboard and the labeling app behind
   Streamlit's OpenID Connect login when `.streamlit/secrets.toml` has `[auth]`, with an email /
   domain allow-list (`TRUSTGATE_ALLOWED_EMAILS` or `[trustgate] allowed_emails`).

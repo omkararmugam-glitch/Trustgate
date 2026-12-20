@@ -75,7 +75,7 @@ Or `make mock-all` (macOS/Linux) / `.\tasks.ps1 mock-all` (Windows). Mock mode u
 
 ### Deploy
 
-`docker compose up --build` runs the dashboard (with the Run page and the labeling app) on a server, with a login through Google or any OpenID Connect provider and an allow-list of emails. Results, caches and labels live in mounted folders. Steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+The fastest way to put the dashboard online is Streamlit Community Cloud (free): main file `dashboard/app.py`, Python 3.12, and `TRUSTGATE_EMBEDDINGS = "hashing"` in its Secrets. `docker compose up --build` runs the dashboard (with the Run page and the labeling app) on a server, with a login through Google or any OpenID Connect provider and an allow-list of emails. Results, caches and labels live in mounted folders. Steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### Troubleshooting
 

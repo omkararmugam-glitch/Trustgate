@@ -4,6 +4,41 @@ The dashboard (results, the **Run** page and the labeling app) can run on a serv
 second rater can use it from a browser. It starts real model runs and holds an API key, so a
 deployed dashboard always asks for a login.
 
+## Quickest: Streamlit Community Cloud (free)
+
+Good for showing the dashboard and trying runs from a browser. Its disk is not kept when the app
+restarts or sleeps (after 12 hours without visitors), so do the multi-day real run on your own
+machine or with Docker (below) and commit the files in `results/`; the hosted dashboard then
+shows them.
+
+1. Sign in at https://share.streamlit.io with your GitHub account and allow access to the
+   repository.
+2. **Create app** → *Deploy a public app from GitHub*: repository `<you>/Trustgate`, branch
+   `main`, main file path `dashboard/app.py`. Pick a URL.
+3. **Advanced settings**: Python **3.12**, and paste into *Secrets*:
+
+   ```toml
+   TRUSTGATE_EMBEDDINGS = "hashing"   # the local embedding model is too big for the free tier
+   GROQ_API_KEY = "gsk_..."           # optional: lets the Run page make real calls
+   ```
+
+   Every root-level secret becomes an environment variable for the app and its background jobs.
+4. **Deploy.** The first build installs `requirements.txt` (the pinned lock) and takes a few
+   minutes.
+
+Then, on the app:
+
+- With no results committed yet, every page says "not yet measured". Open **Run**, pick
+  **Mock**, and press *Run or resume the pipeline* (about a minute) to see the dashboard
+  filled with mock data. Restart the app with `TRUSTGATE_MOCK = "1"` in Secrets to make the
+  other pages show the mock results.
+- **Protect it before adding an API key.** Anyone with the link could start runs that spend it.
+  In the app's *Settings → Sharing*, make it private and invite viewers by email, or add the
+  `[auth]` login from step 1 below to the same Secrets box (use your app's URL +
+  `/oauth2callback` as `redirect_uri`).
+- The labeling app (port 8502) cannot be reached on Community Cloud; label on your own machine
+  or with Docker.
+
 ## 1. Turn on login
 
 TrustGate uses Streamlit's built-in OpenID Connect login (Google, Microsoft, Okta, Auth0, ...).

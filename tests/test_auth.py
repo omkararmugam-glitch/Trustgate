@@ -64,3 +64,18 @@ def test_configured_auth_asks_to_log_in(monkeypatch, tmp_path):
     assert not at.exception
     assert [b.label for b in at.button] == ["Log in"]
     assert not at.sidebar.radio
+
+
+def test_root_secrets_are_exported_to_env(monkeypatch):
+    monkeypatch.setattr(
+        auth, "_secrets", lambda: {"TG_TEST_ROOT": "v", "TG_TEST_SET": "new", "auth": {"a": 1}}
+    )
+    monkeypatch.delenv("TG_TEST_ROOT", raising=False)
+    monkeypatch.setenv("TG_TEST_SET", "old")
+    auth.export_root_secrets()
+    import os
+
+    assert os.environ["TG_TEST_ROOT"] == "v"
+    assert os.environ["TG_TEST_SET"] == "old"
+    assert "auth" not in os.environ
+    monkeypatch.delenv("TG_TEST_ROOT")

@@ -1,0 +1,3 @@
+# Used by Streamlit Community Cloud, which installs requirements.txt (it does not read
+# requirements.lock). Same pinned versions as the lock; see docs/DEPLOYMENT.md.
+-r requirements.lock
