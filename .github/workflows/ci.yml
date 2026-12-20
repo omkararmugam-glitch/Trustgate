@@ -35,6 +35,19 @@ jobs:
       - name: Smoke (mock)
         run: python -m trustgate --mock ask "What is the overdraft fee?"
 
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image (no embeddings, to keep CI fast)
+        run: docker build --build-arg WITH_EMBEDDINGS=0 -t trustgate:ci .
+
+      - name: Doctor and login gate inside the image
+        run: |
+          docker run --rm -e TRUSTGATE_MOCK=1 trustgate:ci python -m trustgate --mock doctor
+          docker run --rm -e TRUSTGATE_MOCK=1 trustgate:ci python -c "from streamlit.testing.v1 import AppTest; at = AppTest.from_file('dashboard/app.py', default_timeout=60).run(); assert any('Login is required' in e.value for e in at.error), 'login not enforced'"
+
   test-and-gate:
     runs-on: ubuntu-latest
     strategy:

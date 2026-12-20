@@ -1,0 +1,13 @@
+.git
+.venv*
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.cache
+.env
+.streamlit/secrets.toml
+results
+data/labels/*.jsonl
+data/labels/backups
+*.log

@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+# Streamlit login secrets (template: .streamlit/secrets.toml.example)
+.streamlit/secrets.toml
 
 # LLM response cache, vector index, usage log (local only)
 .cache/

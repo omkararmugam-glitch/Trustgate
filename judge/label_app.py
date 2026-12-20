@@ -42,6 +42,10 @@ parser.add_argument("--n", type=int, default=0, help="Sample size (default: judg
 opts = parser.parse_args(sys.argv[1:])
 
 st.set_page_config(page_title="TrustGate labeling", layout="wide")
+
+from dashboard.auth import require_login  # noqa: E402 - after set_page_config
+
+require_login()
 rubric = load_rubric()
 DIMS = list(rubric["dimensions"])
 ALLOW_NA = {d for d, s in rubric["dimensions"].items() if s.get("allow_na")}

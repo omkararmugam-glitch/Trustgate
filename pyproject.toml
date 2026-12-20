@@ -27,7 +27,7 @@ dependencies = [
 # Real embeddings + FAISS. Mock mode falls back to a hashing embedder and numpy search,
 # so CI does not need these.
 embeddings = ["sentence-transformers>=3.0", "faiss-cpu>=1.8"]
-dashboard = ["streamlit>=1.35"]
+dashboard = ["streamlit>=1.42", "Authlib>=1.3.2"]  # Authlib: st.login (dashboard/auth.py)
 dev = ["pytest>=8.0", "ruff>=0.6", "pre-commit>=3.7", "mypy>=1.10", "types-PyYAML"]
 
 [project.scripts]

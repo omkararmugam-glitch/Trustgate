@@ -73,6 +73,10 @@ python -m pytest -q                                                     # tests,
 
 Or `make mock-all` (macOS/Linux) / `.\tasks.ps1 mock-all` (Windows). Mock mode uses a deterministic toy model, a heuristic judge and simulated labels. It proves the machinery works; its numbers mean nothing and are written only to the git-ignored `results/mock/`. Nothing under `docs/` is ever generated from mock data.
 
+### Deploy
+
+`docker compose up --build` runs the dashboard (with the Run page and the labeling app) on a server, with a login through Google or any OpenID Connect provider and an allow-list of emails. Results, caches and labels live in mounted folders. Steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ### Troubleshooting
 
 - **Something is off before a run:** `python -m trustgate doctor` lists what is wrong (wrong Python, packages that differ from the lock, a missing API key, missing data) without making any API call.
