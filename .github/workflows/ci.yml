@@ -37,6 +37,10 @@ jobs:
 
   test-and-gate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
     env:
       # Offline, deterministic, free: no API key is used or needed in CI.
       TRUSTGATE_MOCK: "1"
@@ -47,7 +51,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version-file: ".python-version"
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements.lock
 
@@ -63,6 +67,9 @@ jobs:
 
       - name: Type check (loose)
         run: python -m mypy
+
+      - name: Preflight (doctor, mock)
+        run: python -m trustgate --mock doctor
 
       - name: Secret scan (files)
         run: python scripts/secret_scan.py
@@ -89,7 +96,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: scorecard-mock
+          name: scorecard-mock-py${{ matrix.python-version }}
           path: |
             results/mock/scorecard.json
             results/mock/scorecard.md

@@ -60,10 +60,11 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DESIGN_DECIS
 
 ## Quickstart (offline, free)
 
-Python 3.12 (tested on 3.12.10). On Windows, use `python -m ...` for every command (no `.exe` launchers are needed).
+Python 3.12 or 3.13 (CI tests both). On Windows, use `python -m ...` for every command (no `.exe` launchers are needed).
 
 ```bash
 python -m pip install -r requirements.lock && python -m pip install -e . --no-deps
+python -m trustgate --mock doctor                                       # preflight: Python, packages, data
 python -m trustgate --mock pipeline --thresholds thresholds.mock.yaml   # whole pipeline, offline
 python -m trustgate --mock gate --thresholds thresholds.mock.yaml       # PASS/FAIL table with CIs
 python -m streamlit run dashboard/app.py -- --mock                      # dashboard on the mock output
@@ -72,9 +73,16 @@ python -m pytest -q                                                     # tests,
 
 Or `make mock-all` (macOS/Linux) / `.\tasks.ps1 mock-all` (Windows). Mock mode uses a deterministic toy model, a heuristic judge and simulated labels. It proves the machinery works; its numbers mean nothing and are written only to the git-ignored `results/mock/`. Nothing under `docs/` is ever generated from mock data.
 
+### Troubleshooting
+
+- **Something is off before a run:** `python -m trustgate doctor` lists what is wrong (wrong Python, packages that differ from the lock, a missing API key, missing data) without making any API call.
+- **`pip install -r requirements.lock` fails building a package:** your Python is probably older or newer than the lock supports. Use 3.12 or 3.13.
+- **A real run stops with exit code 75:** a provider's daily quota ran out. Rerun the same command tomorrow; every call is cached, so it resumes.
+- **The gate exits with code 3:** a results file the gate needs is missing. `python -m trustgate status` shows which stages have run.
+
 ### Regenerating the lock
 
-`requirements.lock` was generated on Windows. It keeps environment markers, so Windows-only pins (for example `colorama; platform_system == "Windows"`) are skipped on Linux, but a dependency that only Linux needs is not in it. The `lock-linux` CI job installs the lock with `--no-deps` and runs `python scripts/make_lock.py --check`, which fails and names any dependency that is needed on the current platform but not pinned. To regenerate on Linux (or in WSL, or a `python:3.12.10` container):
+`requirements.lock` was generated on Windows. It keeps environment markers, so Windows-only pins (for example `colorama; platform_system == "Windows"`) are skipped on Linux, but a dependency that only Linux needs is not in it. The `lock-linux` CI job installs the lock with `--no-deps` and runs `python scripts/make_lock.py --check`, which fails and names any dependency that is needed on the current platform but not pinned. To regenerate on Linux (or in WSL, or a `python:3.12` container):
 
 ```bash
 python3.12 -m venv .venv-lock && . .venv-lock/bin/activate
@@ -90,7 +98,7 @@ A lock written on Linux drops the Windows-only lines (their markers are false th
 
 The default profile uses free-tier Groq models only (assistant `openai/gpt-oss-120b`, main judge `openai/gpt-oss-20b`, second judge and attacker `qwen/qwen3.8-27b`). Free daily quotas mean a full run takes several days; every call is cached on disk, so each rerun resumes where the last one stopped.
 
-1. `cp .env.example .env` and set `GROQ_API_KEY` (never commit `.env`). `python -m trustgate smoke` makes one tiny call; `python -m trustgate estimate` prints calls, tokens and days per model.
+1. `cp .env.example .env` and set `GROQ_API_KEY` (never commit `.env`). `python -m trustgate doctor` checks the setup offline (Python, packages against the lock, which API keys the active profile needs, data, results folder) and exits 1 on a problem. `python -m trustgate smoke` makes one tiny call; `python -m trustgate estimate` prints calls, tokens and days per model.
 2. `python -m trustgate pipeline`. When a daily quota runs out it exits with code 75 (`daily quota reached, rerun tomorrow to resume`): rerun the same command the next day. Watch it with `python -m trustgate status` (reads files only, no API calls). `python -m trustgate estimate --remaining` estimates what is left per quota bucket and how many days that takes.
 3. Label blind to the judge: `python -m trustgate label --rater me` (the stratified labeling sample), and a second person labels the overlap items with `python -m trustgate label --rater second`. Guide: [docs/LABELING_GUIDE.md](docs/LABELING_GUIDE.md). Check with `python -m trustgate labels stats`.
 4. Then, in order:

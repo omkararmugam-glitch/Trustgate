@@ -359,7 +359,7 @@ def tradeoff(d: dict[str, Any]) -> dict[str, Any]:
             blk = bv.get(key)
             if isinstance(blk, dict) and blk.get("rate") is not None:
                 return ci(blk, True)
-            return (blk or {}).get("status") if isinstance(blk, dict) else why
+            return (blk.get("status") or why) if isinstance(blk, dict) else why
 
         rows.append(
             {

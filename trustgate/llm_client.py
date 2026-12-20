@@ -825,7 +825,7 @@ class LLMClient:
             cfg["temperature"] = request["temperature"]
         if request.get("thinking_level"):
             cfg["thinking_config"] = types.ThinkingConfig(
-                thinking_level=str(request["thinking_level"]).upper()
+                thinking_level=types.ThinkingLevel(str(request["thinking_level"]).upper())
             )
         tools = to_gemini_tools(request.get("tools"))
         if tools:

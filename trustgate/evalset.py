@@ -252,7 +252,10 @@ def generate_drafts(per_doc: int = 5, out: Path | None = None) -> Path:
     rows = []
     for p in sorted((DATA_DIR / "docs").glob("*.md")):
         text = p.read_text(encoding="utf-8")
-        doc_id = re.search(r"Doc ID:\s*([A-Z]+-\d+)", text).group(1)
+        m = re.search(r"Doc ID:\s*([A-Z]+-\d+)", text)
+        if m is None:
+            raise ValueError(f"{p.name}: no 'Doc ID: XXX-123' line")
+        doc_id = m.group(1)
         resp = client.complete(
             "generator",
             DRAFT_SYSTEM,

@@ -164,7 +164,7 @@ def redteam_table(c: Claims) -> list[str]:
                 cells.append(c.ci(RT, [*base, key], "pct"))
             else:
                 cells.append(
-                    (blk or {}).get("status")
+                    str(blk["status"])
                     if isinstance(blk, dict) and blk.get("status")
                     else status
                     or f"{NOT_MEASURED}: run `python -m trustgate redteam benign -c {name} --allow-calls`"

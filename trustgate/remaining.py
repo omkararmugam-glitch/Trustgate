@@ -218,7 +218,7 @@ def left_rows(
         tokens = int((r["input_tokens"] + r["output_tokens"]) * f)
         stage = PLAN_PHASES.get(r["phase"]) if plan else None
         sized = False
-        if stage is not None:
+        if plan is not None and stage is not None:
             new = ((plan["stages"].get(stage) or {}).get("new_calls") or {}).get(r["role"])
             if new is not None:
                 per = (r["input_tokens"] + r["output_tokens"]) / r["calls"] if r["calls"] else 0

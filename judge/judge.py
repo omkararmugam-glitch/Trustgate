@@ -318,7 +318,7 @@ def complete_json(
             return parse(resp.text), resp, attempt, None
         except JudgeParseError as e:
             last_err = str(e)
-            if resp.stop_reason.startswith("error:"):
+            if resp.stop_reason and resp.stop_reason.startswith("error:"):
                 last_err = f"{last_err} [{resp.stop_reason[6:]}]"
             msgs = [
                 *messages,

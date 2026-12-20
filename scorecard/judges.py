@@ -56,7 +56,7 @@ def model_path(data: Any, role: str) -> tuple[list[Any], str] | None:
         return None
     meta_key = "meta" if isinstance(data.get("meta"), dict) else None
     base = [meta_key] if meta_key else []
-    meta = data.get("meta") if meta_key else data
+    meta: dict[str, Any] = data["meta"] if meta_key else data
     if isinstance(meta.get("judge_model"), str) and meta["judge_model"]:
         return [*base, "judge_model"], meta["judge_model"]
     models = meta.get("models") or {}
