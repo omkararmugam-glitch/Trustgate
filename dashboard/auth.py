@@ -56,8 +56,22 @@ def is_allowed(email: str | None, allowed: set[str]) -> bool:
     return email in allowed or f"@{domain}" in allowed  # "@example.com" allows a whole domain
 
 
+def export_root_secrets() -> None:
+    """Copy root-level string secrets (e.g. GROQ_API_KEY, TRUSTGATE_EMBEDDINGS set in Streamlit
+    Community Cloud's Secrets box) into the environment, so background jobs inherit them.
+    Values already set in the environment win."""
+    try:
+        items = list(_secrets().items())
+    except Exception:  # noqa: BLE001 - no secrets.toml
+        return
+    for k, v in items:
+        if isinstance(v, (str, int, float, bool)) and not isinstance(v, dict):
+            os.environ.setdefault(str(k), str(v))
+
+
 def require_login() -> None:
     """Stop the page unless the visitor may use it. Call right after st.set_page_config."""
+    export_root_secrets()
     if not auth_configured():
         if login_required():
             st.error(
