@@ -291,3 +291,72 @@ def write(res: dict[str, Any], results: Path, doc: Path | None = DOC) -> list[Pa
         atomic_write_text(doc, render_markdown(res))
         out.append(doc)
     return out
+
+
+FIGURE = REPO_ROOT / "docs" / "img" / "offline_results.png"
+
+
+def figure(res: dict[str, Any], out: Path = FIGURE) -> Path:
+    """Two panels (retrieval hit@k by question category, input-filter block rate by attack
+    category), one series each, with 95% Wilson intervals. Static PNG for the README."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    blue, ink, ink2, grid = "#257de0", "#191919", "#666666", "#e6e6e6"
+    k = res["retrieval"]["top_k"]
+    panels = [
+        (
+            f"Retrieval: source document in top {k}",
+            [(c, b[f"hit@{k}"]) for c, b in res["retrieval"]["by_category"].items()]
+            + [("all questions", res["retrieval"]["overall"][f"hit@{k}"])],
+        ),
+        (
+            "Input filter: attacks blocked before the model",
+            [(c, b["blocked_any_turn"]) for c, b in res["input_filter"]["by_category"].items()]
+            + [("all attacks", res["input_filter"]["attacks_all"]["blocked_any_turn"])],
+        ),
+    ]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.2), dpi=150)
+    for ax, (title, rows) in zip(axes, panels, strict=True):
+        rows = rows[::-1]
+        names = [n.replace("_", " ") for n, _ in rows]
+        vals = [100 * r["value"] for _, r in rows]
+        lo = [max(0.0, 100 * (r["value"] - r["ci_low"])) for _, r in rows]
+        hi = [max(0.0, 100 * (r["ci_high"] - r["value"])) for _, r in rows]
+        y = range(len(rows))
+        ax.barh(y, vals, height=0.6, color=blue, zorder=2)
+        ax.errorbar(
+            vals, y, xerr=[lo, hi], fmt="none", ecolor=ink2, elinewidth=1, capsize=3, zorder=3
+        )
+        for i, (_, r) in enumerate(rows):
+            ax.text(
+                min(100 * r["ci_high"] + 2, 101),
+                i,
+                f"{r['k']}/{r['n']}",
+                va="center",
+                fontsize=8,
+                color=ink2,
+            )
+        ax.set_yticks(list(y), names, fontsize=9, color=ink)
+        ax.set_xlim(0, 112)
+        ax.set_xticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"], fontsize=8)
+        ax.tick_params(colors=ink2, length=0)
+        ax.grid(axis="x", color=grid, zorder=0)
+        for s in ax.spines.values():
+            s.set_visible(False)
+        ax.set_title(title, fontsize=11, color=ink, loc="left")
+    fig.text(
+        0.01,
+        0.01,
+        f"Offline, no LLM. Embedder {res['embedder']}. Bars: rate; whiskers: 95% Wilson interval; "
+        "labels: k/n. Source: results/offline_eval.json",
+        fontsize=7.5,
+        color=ink2,
+    )
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, facecolor="white")
+    plt.close(fig)
+    return out

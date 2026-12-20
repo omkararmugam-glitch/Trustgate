@@ -1160,6 +1160,8 @@ def offline_eval() -> None:
         res, results_dir() if mock else RESULTS_DIR, doc=None if mock else offline.DOC
     ):
         typer.echo(f"wrote {p}")
+    if not mock:
+        typer.echo(f"wrote {offline.figure(res)}")
     R, F = res["retrieval"]["overall"], res["input_filter"]
     k = res["retrieval"]["top_k"]
     typer.echo(

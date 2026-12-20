@@ -132,3 +132,8 @@ def test_label_and_offline_pages_render(monkeypatch, tmp_path):
     for page in ("Label", "Offline results"):
         at.sidebar.radio[0].set_value(page).run()
         assert not at.exception, at.exception
+
+
+def test_offline_figure_renders(res, tmp_path):
+    out = offline.figure(res, tmp_path / "f.png")
+    assert out.stat().st_size > 10_000
