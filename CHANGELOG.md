@@ -16,6 +16,12 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   no status shows the reason instead of `None`.
 
 ### Added
+- Dashboard **Run** page: run the whole real pipeline from Streamlit. Setup checks (from
+  `doctor`), an API key field (kept in memory, optionally saved to `.env`), one button per step
+  (smoke, estimate, pipeline, labeling app, judge quality + thresholds + gate, publish), a live
+  log and the `status` progress. Steps run as background jobs (`trustgate/jobs.py`, state in
+  `.cache/jobs/`) that survive closing the tab and can be stopped; a quota stop (exit 75) says
+  to press the step again the next day.
 - `trustgate doctor`: offline preflight before a run (Python version, installed packages vs
   `requirements.lock`, the API keys the active profile's roles need, data files, results
   folder). Exit 1 on a problem; key values are never printed. Runs in CI in mock mode.
