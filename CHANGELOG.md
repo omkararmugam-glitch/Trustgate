@@ -15,6 +15,13 @@ All notable changes. Dates are commit dates. Results are never listed here: they
   `Doc ID:` line instead of failing with `AttributeError`; a benign-check cell with a block but
   no status shows the reason instead of `None`.
 
+### Fixed
+- Streamlit Community Cloud: `requirements.txt` now lists version ranges instead of including
+  the exact lock, which has no Python 3.14 builds for matplotlib, pandas, pyarrow and
+  scikit-learn, so the hosted install failed there. CI installs it on 3.14 and checks that
+  the dashboard starts. `doctor` warns (instead of failing) when only non-essential locked
+  packages are missing, as on a hosted install.
+
 ### Added
 - Streamlit Community Cloud: `requirements.txt` (points at the lock), root-level secrets are
   copied into the environment so background jobs see them, and a deploy guide in

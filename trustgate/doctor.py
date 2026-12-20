@@ -8,6 +8,7 @@ temporary file in the results folder.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 import tempfile
@@ -22,6 +23,8 @@ from packaging.utils import canonicalize_name
 from trustgate.config import DATA_DIR, REPO_ROOT, is_mock, results_dir
 
 OK, WARN, FAIL, INFO = "OK", "WARN", "FAIL", "INFO"
+# Imports every run needs; a missing one is a FAIL. Other lock differences are warnings.
+CORE_MODULES = ("numpy", "scipy", "sklearn", "pandas", "matplotlib", "yaml", "httpx", "typer")
 TESTED_PYTHONS = {(3, 12), (3, 13)}
 
 
@@ -76,9 +79,17 @@ def check_packages(lock_path: Path | None = None) -> Check:
         if have != want:
             differ.append(f"{name} {have} (lock {want})")
     fix = "run: python -m pip install -r requirements.lock"
+    absent_core = [m for m in CORE_MODULES if importlib.util.find_spec(m) is None]
+    if absent_core:
+        return Check("packages", FAIL, f"not installed: {', '.join(absent_core)}; {fix}")
     if missing:
         shown = ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")
-        return Check("packages", FAIL, f"{len(missing)} locked package(s) missing: {shown}; {fix}")
+        return Check(
+            "packages",
+            WARN,
+            f"{len(missing)} locked package(s) not installed: {shown} (fine for a hosted "
+            f"dashboard installed from requirements.txt); for the exact pins {fix}",
+        )
     if differ:
         shown = ", ".join(differ[:3]) + (" ..." if len(differ) > 3 else "")
         return Check("packages", WARN, f"{len(differ)} differ from the lock: {shown}; {fix}")

@@ -15,7 +15,7 @@ shows them.
    repository.
 2. **Create app** → *Deploy a public app from GitHub*: repository `<you>/Trustgate`, branch
    `main`, main file path `dashboard/app.py`. Pick a URL.
-3. **Advanced settings**: Python **3.12**, and paste into *Secrets*:
+3. **Advanced settings**: any Python version (3.12 to 3.14 are tested), and paste into *Secrets*:
 
    ```toml
    TRUSTGATE_EMBEDDINGS = "hashing"   # the local embedding model is too big for the free tier
@@ -23,8 +23,11 @@ shows them.
    ```
 
    Every root-level secret becomes an environment variable for the app and its background jobs.
-4. **Deploy.** The first build installs `requirements.txt` (the pinned lock) and takes a few
-   minutes.
+4. **Deploy.** The first build installs `requirements.txt` and takes a few minutes. It holds
+   version ranges rather than the exact pins of `requirements.lock`, so it installs on any
+   Python version Community Cloud offers; CI checks that the app starts from it.
+   If the app shows "Oh no. Error running app", open **Manage app** (bottom right) and read the
+   log; to change the Python version, delete the app and deploy it again.
 
 Then, on the app:
 

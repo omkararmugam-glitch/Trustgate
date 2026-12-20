@@ -30,7 +30,13 @@ def test_lock_pins_skip_false_markers(tmp_path):
 def test_packages_missing_and_different(tmp_path):
     lock = tmp_path / "requirements.lock"
     lock.write_text("definitely-not-installed-pkg==1.0\n", encoding="utf-8")
-    assert doctor.check_packages(lock).status == doctor.FAIL
+    assert doctor.check_packages(lock).status == doctor.WARN
+    monkeypatch_core = doctor.CORE_MODULES
+    try:
+        doctor.CORE_MODULES = ("definitely_not_a_module",)
+        assert doctor.check_packages(lock).status == doctor.FAIL
+    finally:
+        doctor.CORE_MODULES = monkeypatch_core
     lock.write_text("packaging==0.0.1\n", encoding="utf-8")
     c = doctor.check_packages(lock)
     assert c.status == doctor.WARN and "packaging" in c.detail
