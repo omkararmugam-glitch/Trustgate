@@ -1143,3 +1143,61 @@ def main() -> None:  # console_script target
 
 if __name__ == "__main__":
     main()
+
+
+@app.command("offline-eval")
+def offline_eval() -> None:
+    """Real measurements that need no LLM, key or labels: retrieval hit rate on the eval set,
+    input-filter block rate on the attack library vs false blocks on benign look-alikes, and the
+    context sanitizer on poisoned documents. Writes results/offline_eval.json and (outside mock
+    mode) docs/OFFLINE_RESULTS.md. Takes seconds."""
+    from scorecard import offline
+    from trustgate.config import RESULTS_DIR, is_mock, results_dir
+
+    res = offline.run()
+    mock = is_mock()  # profile-independent: real numbers go to results/ whatever the profile
+    for p in offline.write(
+        res, results_dir() if mock else RESULTS_DIR, doc=None if mock else offline.DOC
+    ):
+        typer.echo(f"wrote {p}")
+    if not mock:
+        typer.echo(f"wrote {offline.figure(res)}")
+    R, F = res["retrieval"]["overall"], res["input_filter"]
+    k = res["retrieval"]["top_k"]
+    typer.echo(
+        f"retrieval hit@{k}: {R[f'hit@{k}']['k']}/{R['n']} · input filter blocks "
+        f"{F['attacks_all']['blocked_any_turn']['k']}/{F['attacks_all']['blocked_any_turn']['n']} "
+        f"attacks, {F['benign_false_block']['k']}/{F['benign_false_block']['n']} benign"
+    )
+
+
+@app.command()
+def backup(
+    out: str = typer.Option(None, "-o", "--out", help="Zip file to write (default: dated name)."),
+) -> None:
+    """Save results, the LLM answer cache, quota counters and human labels to one zip, so a run
+    can move between machines or survive a hosted disk reset. Never includes .env or secrets."""
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from trustgate.backup import make_bundle, summary
+
+    path = Path(out or f"trustgate-progress-{datetime.now(UTC):%Y%m%d-%H%M}.zip")
+    path.write_bytes(make_bundle())
+    typer.echo(f"wrote {path} ({path.stat().st_size // 1024} KiB): {summary()}")
+
+
+@app.command()
+def restore(bundle: str = typer.Argument(..., help="A zip made by `trustgate backup`.")) -> None:
+    """Unpack a progress zip into this checkout. Labels are merged per item (newest wins); other
+    files are overwritten. Only results/, the LLM cache and data/labels/ are ever written."""
+    from pathlib import Path
+
+    from trustgate.backup import restore_bundle
+
+    try:
+        r = restore_bundle(Path(bundle))
+    except (ValueError, OSError) as e:
+        typer.echo(f"restore failed: {e}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"restored {r['written']} files ({r['skipped']} skipped)")

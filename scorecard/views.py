@@ -434,3 +434,16 @@ def judges(rdir) -> list[dict[str, Any]]:
         }
         for r in stages(Path(rdir))
     ]
+
+
+def read_offline(rdir: Path) -> dict[str, Any] | None:
+    """results/offline_eval.json (python -m trustgate offline-eval): from ``rdir``, else from the
+    top results folder, since the offline numbers do not depend on the run profile."""
+    from trustgate.config import RESULTS_DIR, is_mock
+
+    for p in (rdir / "offline_eval.json", None if is_mock() else RESULTS_DIR / "offline_eval.json"):
+        if p is not None and p.exists():
+            r = _rj(p)
+            if isinstance(r, dict) and "retrieval" in r:
+                return r
+    return None

@@ -323,3 +323,28 @@ def test_label_app_opens_no_judge_file_and_saves_quick_entry(tmp_path, monkeypat
     assert not judge_files, judge_files
     # rendered markdown shows dollars literally
     assert any("\\$5" in m.value for m in at.info)
+
+
+def test_dashboard_label_page_saves_labels(tmp_path, monkeypatch):
+    """The dashboard's Label page (works on a hosted dashboard) saves like the standalone app."""
+    from streamlit.testing.v1 import AppTest
+
+    import trustgate.config as C
+
+    rdir = tmp_path / "results"
+    rdir.mkdir()
+    (rdir / "target_outputs.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in _outputs()), encoding="utf-8"
+    )
+    monkeypatch.setattr(C, "results_dir", lambda mock=None: rdir)
+    monkeypatch.setattr(C, "is_mock", lambda: False)
+    monkeypatch.setattr(labeling, "sample_items", lambda outputs, n=100, seed=7: list(outputs))
+    at = AppTest.from_file(str(ROOT / "dashboard" / "app.py"), default_timeout=60).run()
+    at.sidebar.radio[0].set_value("Label").run()
+    assert not at.exception, at.exception
+    first = at.session_state["lab_me_pos"]
+    at.text_input[0].input("3" * len(DIMS))
+    next(b for b in at.button if b.label == "Save and next").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert store.read("me")[_outputs()[first]["id"]]["scores"] == full(3)

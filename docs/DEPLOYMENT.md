@@ -6,10 +6,14 @@ deployed dashboard always asks for a login.
 
 ## Quickest: Streamlit Community Cloud (free)
 
-Good for showing the dashboard and trying runs from a browser. Its disk is not kept when the app
-restarts or sleeps (after 12 hours without visitors), so do the multi-day real run on your own
-machine or with Docker (below) and commit the files in `results/`; the hosted dashboard then
-shows them.
+Good for showing the dashboard and for running from a browser. Its disk is not kept when the app
+restarts or sleeps (after 12 hours without visitors). A multi-day real run still works there:
+at the bottom of the **Run** page, press **Download progress file** after each day's run and
+after labeling, and **Restore** the file after a restart. It holds results, every cached model
+answer, quota counters and labels (never keys), so nothing already paid for is repeated. To
+publish, restore the last file on a machine with the repository
+(`python -m trustgate restore <file>.zip`), then `report --readme --figures --resume` and commit;
+the hosted dashboard then shows the committed results.
 
 1. Sign in at https://share.streamlit.io with your GitHub account and allow access to the
    repository.
@@ -39,8 +43,8 @@ Then, on the app:
   In the app's *Settings → Sharing*, make it private and invite viewers by email, or add the
   `[auth]` login from step 1 below to the same Secrets box (use your app's URL +
   `/oauth2callback` as `redirect_uri`).
-- The labeling app (port 8502) cannot be reached on Community Cloud; label on your own machine
-  or with Docker.
+- Label on the dashboard's **Label** page. (The standalone labeling app on port 8502 cannot be
+  reached on Community Cloud.)
 
 ## 1. Turn on login
 
